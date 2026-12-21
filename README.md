@@ -86,3 +86,19 @@ the agent stops before any model call (ending `blocked`) and names what is missi
 The staging deploy job runs the live tests through Foundry when the repository variables
 `FOUNDRY_RESOURCE` and `FOUNDRY_MODEL` are set, using its Azure OIDC sign-in. Set `EVAL_MIN_SCORE`
 (for example 0.9) to also gate releases on the accuracy evaluation.
+
+## Daily watch (guide step 18)
+
+Each morning the agent reviews the latest data against a standing goal: find what changed or looks
+wrong, explain why, and say what to do. It records what it finds in its own memory,
+`$FINOPS_DATA/findings.duckdb`, the only store it can write to, so the same problem is updated rather
+than reported again, and a fixed problem is marked resolved.
+
+    python -m finops.provider        # model provider set up (step 17)
+    python -m finops.watch           # reviews the 14 days to the latest data date
+
+The daily summary (`$FINOPS_DATA/watch/<date>-<run>.md`, plus JSON) is built from the findings table,
+not from model-written text. Any finding holding a figure that no tool returned in that run is marked
+**needs review**. Only the watch run connects to the findings tools; question answering stays
+read-only. Schedule it as a Container Apps job (`python -m finops.watch`) after the nightly pipeline,
+and add the job's name to the `CONTAINER_APP_JOBS` repository variable so deploys update it.
