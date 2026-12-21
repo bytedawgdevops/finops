@@ -45,9 +45,11 @@ TOOL_NAMES = [
     "agent_loop_cost",
 ]
 ALLOWED = [f"mcp__finops__{t}" for t in TOOL_NAMES]
+FINDINGS_TOOLS = ["list_findings", "record_finding", "resolve_finding"]  # watch mode only
 BUDGETS = {
     "qa": {"tool_calls": 16, "turns": 24, "usd": 0.60},
     "digest": {"tool_calls": 30, "turns": 40, "usd": 1.50},
+    "watch": {"tool_calls": 40, "turns": 50, "usd": 2.00},
 }  # proposed settings
 
 SYSTEM_PROMPT = """You are the AI FinOps analyst for this organisation. You answer questions about AI spend,
@@ -96,6 +98,42 @@ Rules:
   output 1.5x the short-context rates). Flag turns that cross the threshold, and say when the threshold or
   long-context prices aren't known.
 - Keep answers short: the answer first, then supporting figures, then any caveat."""
+
+WATCH_PROMPT = """
+Daily watch (step 18). Nobody is waiting for an answer: your job is to find, investigate and record.
+
+Standing goal: find anything in AI spend that changed or looks wrong in the latest data, explain why, and
+say what to do. Judge against each application's own history, the budgets in the data, the approved-models
+list and eval results. Never invent a target.
+
+Method:
+1. Call list_findings first. Re-check each open finding; never record a second finding for the same problem.
+2. Find the latest data date (data_as_of in any tool result) and review the window the run asks for, ending
+   on that date: detect_anomalies; get_spend by team (Unallocated row); budget_status for each team for the
+   month of the latest data date; scan_optimizations for the 30 days to that date; capacity_check for each
+   provisioned resource you find with get_spend by resource_id.
+3. Investigate a problem before recording it, using the playbooks below.
+4. record_finding for each confirmed problem: kind, scope_type, scope, topic, a one-line title, the cause, the
+   recommendation, impact_monthly when a tool gives a monthly figure, currency, and evidence (the tools and
+   figures used). Every figure must come from a tool result in this run.
+5. For each open finding whose problem no longer shows, call resolve_finding with the evidence.
+6. Finish with one short line saying how many findings are new, still open and resolved. No other figures.
+
+Topic (keeps the same problem matched across days): anomaly = the anomaly date (YYYY-MM-DD); budget = the
+month (YYYY-MM); optimisation = the lever exactly as scan_optimizations names it; capacity = utilisation;
+model = model choice; allocation = unallocated.
+
+Playbooks:
+- Cost spike: take the driver from detect_anomalies, confirm it with get_usage (requests and input tokens)
+  around the date and unit_cost; the cause is more requests, bigger prompts, a model change or caching
+  dropping off.
+- Budget: record when budget_status state is over or warning, with the date each threshold was crossed or the
+  projected overrun date. A team with no budget recorded is not a finding.
+- Optimisation: record only levers scan_optimizations returns with an estimated monthly saving. For a model
+  switch, use recommend_model: record it as kind model only when its status is recommended; for
+  candidate_needs_eval, the recommendation is to run the eval.
+- Unallocated: an Unallocated row above zero is an allocation finding; recommend tagging the resources.
+- Capacity: record when capacity_check says the deployment is over- or under-sized."""
 
 NUM = re.compile(r"(?<![\w.])-?\d[\d,]*(?:\.\d+)?")
 DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
@@ -151,25 +189,31 @@ def _options(run: Run) -> ClaudeAgentOptions:
         run.tool_calls.append({"tool": input_data.get("tool_name"), "input": input_data.get("tool_input")})
         return {}
 
+    # Pass tool servers only what they need; never forward model credentials to them.
+    tool_env = {k: v for k, v in os.environ.items() if k in ("FINOPS_DATA", "PATH", "HOME")}
+    servers = {
+        "finops": {"type": "stdio", "command": sys.executable, "args": ["-m", "finops.mcp_server"], "env": tool_env}
+    }
+    allowed = list(ALLOWED)
+    if run.mode == "watch":  # the only mode that can write, and only to findings.duckdb
+        servers["findings"] = {
+            "type": "stdio",
+            "command": sys.executable,
+            "args": ["-m", "finops.findings_server"],
+            "env": {**tool_env, "FINOPS_RUN_ID": run.run_id},
+        }
+        allowed += [f"mcp__findings__{t}" for t in FINDINGS_TOOLS]
     return ClaudeAgentOptions(
-        system_prompt=SYSTEM_PROMPT,
-        mcp_servers={
-            "finops": {
-                "type": "stdio",
-                "command": sys.executable,
-                "args": ["-m", "finops.mcp_server"],
-                # Pass only what the tool server needs; never forward the API key to it.
-                "env": {k: v for k, v in os.environ.items() if k in ("FINOPS_DATA", "PATH", "HOME")},
-            }
-        },
+        system_prompt=SYSTEM_PROMPT + (WATCH_PROMPT if run.mode == "watch" else ""),
+        mcp_servers=servers,
         tools=[],  # no built-in tools (no Bash, file edits or web access)
-        allowed_tools=ALLOWED,  # pre-approve only the read-only finops tools
+        allowed_tools=allowed,  # pre-approve only these tools
         permission_mode="dontAsk",  # anything not pre-approved is denied, never prompted
         setting_sources=[],  # do not load user/project settings that could widen permissions
         model=provider.detect().model,  # the pinned Foundry deployment name, or the SDK default
         max_turns=BUDGETS[run.mode]["turns"],
         max_budget_usd=BUDGETS[run.mode]["usd"],
-        hooks={"PreToolUse": [HookMatcher(matcher="mcp__finops__.*", hooks=[budget_guard])]},
+        hooks={"PreToolUse": [HookMatcher(matcher="mcp__(finops|findings)__.*", hooks=[budget_guard])]},
     )
 
 
@@ -205,7 +249,7 @@ async def answer(question: str, mode: str = "qa") -> Run:
         return run
     await _ask(question, run)
     run.untraceable = figure_check(run.answer, run.tool_texts)
-    if run.untraceable and run.ending == "running":
+    if run.untraceable and run.ending == "running" and mode != "watch":  # a watch rerun would redo the whole review
         # One regeneration, with the failing figures named.
         retry = (
             f"{question}\n\nYour previous answer used figures that no tool returned: {run.untraceable}. "
@@ -215,7 +259,8 @@ async def answer(question: str, mode: str = "qa") -> Run:
         run.untraceable = figure_check(run.answer, run.tool_texts)
     tool_error = any('"status": "error"' in t for t in run.tool_texts)
     if run.ending == "running":
-        run.ending = "failed" if (run.untraceable or tool_error) else "success"
+        # In a watch, a tool error (say, a team with no budget) is part of what it reviews, not a failure.
+        run.ending = "failed" if (run.untraceable or (tool_error and mode != "watch")) else "success"
     if run.ending == "budget_exhausted":
         run.answer = "INCOMPLETE (run budget reached) - partial findings:\n\n" + run.answer
     elif run.untraceable:
