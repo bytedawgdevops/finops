@@ -148,7 +148,8 @@ Goals and proposed changes (step 19). You still can't change anything yourself.
 - Call get_goals for an application before proposing anything for it. Its allowed_actions are the only
   actions you may propose; if the fix needs another action, put it in the finding's recommendation.
 - Call list_followups and list_proposals near the start. A regressed follow-up is a finding: say the change
-  was followed by higher cost and recommend its rollback. Never propose a change that is already proposed.
+  was followed by higher cost and recommend its rollback. Never propose a change that is already proposed;
+  a change rejected in the last 30 days is refused, so keep it in the finding's recommendation instead.
 - For a confirmed finding with a fix the goals allow, call propose_change with the action, its params, the
   rationale, the risk, how to roll it back, expected_saving_monthly when a tool gave a monthly saving, and
   finding_id. Every figure must come from a tool result in this run.
