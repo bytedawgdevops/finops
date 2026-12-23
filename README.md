@@ -125,6 +125,14 @@ Reviewing proposals (people only; the agent has no tool for this):
     python -m finops.proposals reject <id> --by "Name" --note "why"
     python -m finops.proposals mark-applied <id> --by "Name" --on YYYY-MM-DD
 
-Proposals holding a figure that no tool returned are marked **needs review** and can't be approved.
+Proposals holding a figure that no tool returned are marked **needs review**: they can be rejected but not
+approved. A rejected change can't be proposed again for 30 days. `switch_model` needs an approved,
+non-retiring target that fits the app and passed its eval; `min_eval_pass_rate` in `goals.toml` can raise
+the recorded quality bar, never lower it. Teams cards are kept under the 28 KB webhook limit.
+
+Event wiring note: starting a Container Apps job with an override replaces the job's whole template, so
+the Logic App must send the full template with `FINOPS_EVENT_JSON` added. Whoever can start the job can
+reach its secrets and managed identities, so give the Logic App's identity the Container Apps Jobs
+Operator role on that job only.
 Proposals and receipts live in `$FINOPS_DATA/actions.duckdb`, separate from the curated store and the
 findings memory.

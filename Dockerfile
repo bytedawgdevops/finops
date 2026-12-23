@@ -24,6 +24,7 @@ RUN pip install --require-hashes --no-deps --only-binary=:all: -r requirements.t
     && pip uninstall -y pip  # not needed at runtime; removes its own CVEs from the image
 
 COPY finops/ ./finops/
+COPY goals.toml ./goals.toml
 # Microsoft FinOps toolkit open data (service categories) used to scope AI spend.
 COPY data-ref/ ./data-ref/
 

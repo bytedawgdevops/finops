@@ -429,3 +429,80 @@ def test_actions_server_tools_delegate(monkeypatch):
     assert r["data"]["tier"] == "auto"
     assert srv.list_proposals()["data"]["count"] == 1 and srv.list_followups()["data"]["count"] == 0
     assert srv.get_trigger_event()["status"] == "error"  # not an event run
+
+
+# --- fixes found in review ----------------------------------------------------------------------------
+def test_image_ships_the_goals_file():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    assert "COPY goals.toml" in (root / "Dockerfile").read_text()
+    assert "goals.toml" not in (root / ".dockerignore").read_text()
+
+
+def test_rejected_change_is_not_proposed_again():
+    pid = budget_alert_proposal()["data"]["proposal_id"]
+    assert proposals.decide(pid, "reject", "Josh", note="not now")["status"] == "ok"
+    again = budget_alert_proposal()
+    assert again["status"] == "error" and "rejected" in again["message"]
+
+
+def test_needs_review_can_be_rejected_but_not_approved():
+    pid = budget_alert_proposal()["data"]["proposal_id"]
+    proposals.flag_for_review(pid, "figure not found")
+    assert approve(pid)["status"] == "error"
+    assert proposals.decide(pid, "reject", "Josh")["data"]["proposal_status"] == "rejected"
+
+
+def test_goals_can_raise_the_quality_bar_but_not_lower_it(tmp_path, monkeypatch):
+    g = tmp_path / "goals.toml"
+    g.write_text('[apps.triage-assistant]\nallowed_actions = ["switch_model"]\nmin_eval_pass_rate = 0.80\n')
+    monkeypatch.setenv("FINOPS_GOALS", str(g))
+    low = {"from_model": "gpt-6.2-sol", "to_model": "gpt-6-luna"}  # scored 0.81; recorded bar is 0.92
+    r = proposals.propose_change("switch_model", "triage-assistant", low, **NOTE)
+    assert r["status"] == "error" and "0.92" in r["message"]
+    g.write_text('[apps.triage-assistant]\nallowed_actions = ["switch_model"]\nmin_eval_pass_rate = 0.95\n')
+    mid = {"from_model": "gpt-6.2-sol", "to_model": "gpt-6.1-terra"}  # scored 0.94: passes 0.92, not 0.95
+    assert proposals.propose_change("switch_model", "triage-assistant", mid, **NOTE)["status"] == "error"
+
+
+def test_switch_model_target_must_be_approved():
+    r = proposals.propose_change(
+        "switch_model", "triage-assistant", {"from_model": "gpt-6.2-sol", "to_model": "gpt-6-astra"}, **NOTE
+    )
+    assert r["status"] == "error" and "approved-models list" in r["message"]
+    r = proposals.propose_change(
+        "switch_model", "triage-assistant", {"from_model": "gpt-6.2-sol", "to_model": "made-up-model"}, **NOTE
+    )
+    assert r["status"] == "error" and "catalog" in r["message"]
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"scope_type": "galaxy", "scope": "x", "amount": 1, "thresholds": [80]},
+        {"scope_type": "team", "scope": "x", "amount": -5, "thresholds": [80]},
+        {"scope_type": "team", "scope": "x", "amount": True, "thresholds": [80]},
+        {"scope_type": "team", "scope": "x", "amount": 10, "thresholds": []},
+        {"scope_type": "team", "scope": "x", "amount": 10, "thresholds": [2000]},
+        {"scope_type": "team", "scope": "x", "amount": 10, "thresholds": "80"},
+        {"scope_type": "team", "scope": "", "amount": 10, "thresholds": [80]},
+    ],
+)
+def test_budget_alert_params_are_checked(params):
+    assert proposals.propose_change("set_budget_alert", "triage-assistant", params, **NOTE)["status"] == "error"
+
+
+def test_same_model_or_tier_is_refused():
+    same = {"from_model": "gpt-6.2-sol", "to_model": "gpt-6.2-sol"}
+    assert proposals.propose_change("switch_model", "triage-assistant", same, **NOTE)["status"] == "error"
+    tier = {"resource_id": "aoai-prod/search-ptu", "from_tier": "ptu", "to_tier": "ptu"}
+    assert proposals.propose_change("change_deployment_tier", "search-assist", tier, **NOTE)["status"] == "error"
+
+
+def test_teams_message_stays_under_the_size_limit():
+    r = notify.send("Big", ["x" * 5000] * 200)
+    raw = open(r["file"]).read()
+    assert len(json.dumps(json.loads(raw)).encode()) <= notify.MAX_BYTES
+    body = json.loads(raw)["attachments"][0]["content"]["body"]
+    assert all(len(b.get("text", "")) <= notify.MAX_LINE_CHARS for b in body)

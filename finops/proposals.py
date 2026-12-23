@@ -32,6 +32,8 @@ from finops.actions import ACTIONS
 
 MAX_TEXT = 600
 MIN_HASH = 12
+REJECT_COOLDOWN_DAYS = 30  # a rejected change isn't proposed again for this long
+BUDGET_SCOPES = {"total", "team", "application"}
 OPEN = ("proposed", "approved", "needs_review")
 SCHEMA = [
     """CREATE TABLE IF NOT EXISTS proposals (
@@ -136,15 +138,49 @@ def get(proposal_id: str, c=None) -> dict | None:
     return _row(r) if r else None
 
 
+def _params_problem(action: str, params: dict) -> str | None:
+    """Type and range checks, so a malformed proposal never reaches a person or the executor."""
+    texts = {k: v for k, v in params.items() if k not in ("amount", "thresholds")}
+    if any(not isinstance(v, str) or not v.strip() for v in texts.values()):
+        return f"{sorted(texts)} must be non-empty text"
+    if action == "set_budget_alert":
+        if params["scope_type"] not in BUDGET_SCOPES:
+            return f"scope_type must be one of {sorted(BUDGET_SCOPES)}"
+        amt = params["amount"]
+        if isinstance(amt, bool) or not isinstance(amt, int | float) or amt <= 0:
+            return "amount must be a number above zero"
+        th = params["thresholds"]
+        ok = isinstance(th, list) and 0 < len(th) <= 5
+        ok = ok and all(not isinstance(t, bool) and isinstance(t, int | float) and 0 < t <= 1000 for t in th)
+        if not ok:
+            return "thresholds must be 1-5 percentages of the amount, each above 0 and at most 1000"
+    if action == "switch_model" and params["from_model"] == params["to_model"]:
+        return "to_model must differ from from_model"
+    if action == "change_deployment_tier" and params["from_tier"] == params["to_tier"]:
+        return "to_tier must differ from from_tier"
+    return None
+
+
 def _eval_check(application: str, params: dict, app_goals: dict) -> str | None:
-    """switch_model needs an eval of the target model on this application at or above the quality bar."""
+    """switch_model needs an approved, non-retiring target that fits the app and passed its eval at the bar."""
     from finops import tools
 
     tc = tools._con()
     ev = tools._latest_eval(tc, application, params["to_model"])
-    bar_row = tc.execute("SELECT quality_bar FROM dim_app_requirements WHERE application=?", [application]).fetchone()
+    req = tc.execute(
+        "SELECT needs_tools, api, min_context_tokens, quality_bar FROM dim_app_requirements WHERE application=?",
+        [application],
+    ).fetchone()
+    model = tools._catalog(tc).get(params["to_model"])
     tc.close()
-    bar = app_goals.get("min_eval_pass_rate") or (bar_row[0] if bar_row else None)
+    if model is None:
+        return f"{params['to_model']} is not in the model catalog"
+    excluded = tools._exclusions(model, req[:3] if req else None, None, date.today())
+    if excluded:
+        return f"{params['to_model']} can't be proposed: {'; '.join(excluded)}"
+    # The stricter of the goal and the recorded quality bar applies; goals can raise the bar, never lower it.
+    bars = [b for b in (app_goals.get("min_eval_pass_rate"), req[3] if req else None) if b is not None]
+    bar = max(bars) if bars else None
     if ev is None:
         return f"no eval of {params['to_model']} on {application}; propose running the eval instead"
     if bar is None:
@@ -186,6 +222,9 @@ def propose_change(
         return _err("rationale, risk and rollback are required")
     if any(len(str(x)) > MAX_TEXT for x in (rationale, risk, rollback, canonical(params))):
         return _err(f"rationale, risk, rollback and params must each be under {MAX_TEXT} characters")
+    bad = _params_problem(action, params)
+    if bad:
+        return _err(bad)
     if expected_saving_monthly is not None and not isinstance(expected_saving_monthly, int | float):
         return _err("expected_saving_monthly must be a number")
     g = goals.load()
@@ -205,6 +244,17 @@ def propose_change(
     existing = c.execute(
         "SELECT proposal_id, status FROM proposals WHERE operation_key = ? AND status IN (?, ?, ?)", [key, *OPEN]
     ).fetchone()
+    rejected = c.execute(
+        "SELECT p.proposal_id FROM proposals p JOIN decisions d USING (proposal_id) WHERE p.operation_key = ? "
+        "AND d.decision = 'reject' AND d.decided_at >= ? ORDER BY d.decided_at DESC LIMIT 1",
+        [key, _now() - timedelta(days=REJECT_COOLDOWN_DAYS)],
+    ).fetchone()
+    if rejected and not existing:
+        c.close()
+        return _err(
+            f"this change was rejected in the last {REJECT_COOLDOWN_DAYS} days ({rejected[0]}); "
+            "don't propose it again, keep it in the finding's recommendation"
+        )
     if existing:
         c.close()
         return {
@@ -297,9 +347,11 @@ def decide(proposal_id: str, decision: str, by: str, hash_prefix: str | None = N
     if p is None:
         c.close()
         return _err(f"no proposal {proposal_id!r}")
-    if p["status"] != "proposed":
+    decidable = ("proposed",) if decision == "approve" else ("proposed", "needs_review")
+    if p["status"] not in decidable:
         c.close()
-        return _err(f"proposal is {p['status']}; only proposed changes can be decided")
+        what = "approved" if decision == "approve" else "rejected"
+        return _err(f"proposal is {p['status']}; only {' or '.join(decidable)} changes can be {what}")
     if decision == "approve":
         if not hash_prefix or len(hash_prefix) < MIN_HASH or not p["payload_hash"].startswith(hash_prefix):
             c.close()

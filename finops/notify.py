@@ -20,6 +20,8 @@ from pathlib import Path
 
 CARD = "application/vnd.microsoft.card.adaptive"
 MAX_LINES = 25
+MAX_LINE_CHARS = 300
+MAX_BYTES = 24_000  # Teams rejects webhook messages over 28 KB
 TIMEOUT_S = 10
 
 
@@ -31,7 +33,7 @@ def card(title: str, lines: list[str], facts: dict | None = None) -> dict:
     body = [{"type": "TextBlock", "text": title, "weight": "Bolder", "size": "Medium", "wrap": True}]
     if facts:
         body.append({"type": "FactSet", "facts": [{"title": str(k), "value": str(v)} for k, v in facts.items()]})
-    shown = lines[:MAX_LINES]
+    shown = [ln if len(ln) <= MAX_LINE_CHARS else ln[: MAX_LINE_CHARS - 3] + "..." for ln in lines[:MAX_LINES]]
     body += [{"type": "TextBlock", "text": ln, "wrap": True, "spacing": "Small"} for ln in shown]
     if len(lines) > MAX_LINES:
         body.append({"type": "TextBlock", "text": f"...and {len(lines) - MAX_LINES} more", "isSubtle": True})
@@ -58,6 +60,10 @@ def enabled() -> bool:
 def send(title: str, lines: list[str], facts: dict | None = None, opener=None) -> dict:
     """Post to Teams when enabled; otherwise write the card to the outbox. Never raises on delivery errors."""
     msg = card(title, lines, facts)
+    n = len(lines)
+    while len(json.dumps(msg).encode()) > MAX_BYTES and n > 1:  # keep under the Teams size limit
+        n //= 2
+        msg = card(title, lines[:n] + [f"...{len(lines) - n} more lines in the run report"], facts)
     if not enabled():
         out = outbox()
         out.mkdir(parents=True, exist_ok=True)
