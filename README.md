@@ -102,3 +102,29 @@ not from model-written text. Any finding holding a figure that no tool returned 
 **needs review**. Only the watch run connects to the findings tools; question answering stays
 read-only. Schedule it as a Container Apps job (`python -m finops.watch`) after the nightly pipeline,
 and add the job's name to the `CONTAINER_APP_JOBS` repository variable so deploys update it.
+
+## Goals, proposed changes and follow-ups (guide step 19)
+
+The watch now works toward goals, proposes fixes, and checks whether applied fixes saved money. Every
+new capability is **off or dry-run by default**.
+
+| Gap | What's in place | Switched on by |
+|---|---|---|
+| Goals | `goals.toml`: owner, budget, quality bar and allowed actions per application. A bad edit falls back to the built-in defaults (notify and open_ticket only). | Editing `goals.toml` through a PR |
+| Acting | The agent can only `propose_change`. Actions are tiered in `finops/actions.py`: `notify` and `open_ticket` run automatically; budget, model and deployment changes need a named person to approve the exact proposal (bound to its payload hash); purchases are never proposed. | Approving a proposal |
+| Applying | `python -m finops.executor` runs approved proposals: dry run unless `ACTIONS_ENABLED=true`, once per operation key, at most `max_actions_per_day`, receipt written before each change (a crash leaves it `unknown`, never retried). Azure changes have no live handler yet: they're planned, and a person applies them and runs `mark-applied`. | `ACTIONS_ENABLED=true` |
+| Follow-up | `follow_up_days` after a change with an expected saving is applied, the watch compares daily cost before and after: confirmed, partial, regressed (finding flagged, consider the rollback) or no data. | Automatic once a change is applied |
+| Delivery | One Adaptive Card per run to a Teams channel through a Workflows webhook; otherwise written to `$FINOPS_DATA/outbox/`. | `NOTIFY_ENABLED=true` and `TEAMS_WEBHOOK_URL` (from Key Vault) |
+| Events | `python -m finops.events` runs a focused review from an Azure budget alert body (action group → Logic App → Container Apps job, body in `FINOPS_EVENT_JSON`). Cost anomaly alerts are email only, so anomalies stay with the daily watch. | Wiring a budget to an action group |
+
+Reviewing proposals (people only; the agent has no tool for this):
+
+    python -m finops.proposals list --status proposed
+    python -m finops.proposals show <id>
+    python -m finops.proposals approve <id> --by "Name" --hash <first 12+ characters of payload_hash>
+    python -m finops.proposals reject <id> --by "Name" --note "why"
+    python -m finops.proposals mark-applied <id> --by "Name" --on YYYY-MM-DD
+
+Proposals holding a figure that no tool returned are marked **needs review** and can't be approved.
+Proposals and receipts live in `$FINOPS_DATA/actions.duckdb`, separate from the curated store and the
+findings memory.

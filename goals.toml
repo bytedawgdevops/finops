@@ -1,0 +1,33 @@
+# Step 19: what each application is trying to achieve, and what the agent may propose for it.
+# The agent reads this file (get_goals); it can't change it. Edit it through a pull request.
+# Applications not listed here use [defaults]. Amounts are in the currency of the cost data.
+#
+# allowed_actions (see finops/actions.py):
+#   notify, open_ticket          - automatic: run without approval
+#   set_budget_alert, switch_model, change_deployment_tier
+#                                - need a person's approval before the executor runs them
+#   Purchases (reservations, PTU commitments, Copilot Credit plans) are never proposed: people buy.
+
+[defaults]
+owner = "finops-team"
+allowed_actions = ["notify", "open_ticket"]
+follow_up_days = 7          # check the real saving this many days after a change is applied
+max_actions_per_day = 5     # the executor stops after this many actions in one day
+
+[apps.triage-assistant]
+owner = "clinical-ops"
+monthly_budget = 1500.0
+min_eval_pass_rate = 0.92   # never switch to a model scoring below this on the app's eval set
+allowed_actions = ["notify", "open_ticket", "set_budget_alert", "switch_model"]
+
+[apps.doc-summariser]
+owner = "records"
+allowed_actions = ["notify", "open_ticket", "set_budget_alert", "switch_model"]
+
+[apps.search-assist]
+owner = "digital"
+allowed_actions = ["notify", "open_ticket", "set_budget_alert", "change_deployment_tier"]
+
+[apps.intake-classifier]
+owner = "intake"
+allowed_actions = ["notify", "open_ticket"]

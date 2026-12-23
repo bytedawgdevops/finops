@@ -45,11 +45,14 @@ TOOL_NAMES = [
     "agent_loop_cost",
 ]
 ALLOWED = [f"mcp__finops__{t}" for t in TOOL_NAMES]
-FINDINGS_TOOLS = ["list_findings", "record_finding", "resolve_finding"]  # watch mode only
+FINDINGS_TOOLS = ["list_findings", "record_finding", "resolve_finding"]  # watch and event modes only
+ACTIONS_TOOLS = ["get_goals", "propose_change", "list_proposals", "list_followups", "get_trigger_event"]
+REVIEW_MODES = ("watch", "event")  # runs that work unattended, keep memory and may propose changes
 BUDGETS = {
     "qa": {"tool_calls": 16, "turns": 24, "usd": 0.60},
     "digest": {"tool_calls": 30, "turns": 40, "usd": 1.50},
     "watch": {"tool_calls": 40, "turns": 50, "usd": 2.00},
+    "event": {"tool_calls": 30, "turns": 40, "usd": 1.50},
 }  # proposed settings
 
 SYSTEM_PROMPT = """You are the AI FinOps analyst for this organisation. You answer questions about AI spend,
@@ -135,6 +138,33 @@ Playbooks:
 - Unallocated: an Unallocated row above zero is an allocation finding; recommend tagging the resources.
 - Capacity: record when capacity_check says the deployment is over- or under-sized."""
 
+EVENT_PROMPT = """
+Event run (step 19): an alert started this run. Call get_trigger_event first. Investigate that alert with the
+method and playbooks above, limited to its scope (for a budget alert: the budget's scope and the month), and
+skip the rest of the daily review. Still call list_findings first so you update instead of duplicating."""
+
+ACT_PROMPT = """
+Goals and proposed changes (step 19). You still can't change anything yourself.
+- Call get_goals for an application before proposing anything for it. Its allowed_actions are the only
+  actions you may propose; if the fix needs another action, put it in the finding's recommendation.
+- Call list_followups and list_proposals near the start. A regressed follow-up is a finding: say the change
+  was followed by higher cost and recommend its rollback. Never propose a change that is already proposed.
+- For a confirmed finding with a fix the goals allow, call propose_change with the action, its params, the
+  rationale, the risk, how to roll it back, expected_saving_monthly when a tool gave a monthly saving, and
+  finding_id. Every figure must come from a tool result in this run.
+- switch_model only when recommend_model returned recommended for that target; otherwise propose (or
+  recommend) running the eval. Never propose purchases: reservations and commitments are made by people.
+- At most 3 proposals a run. Prefer notify or open_ticket when you're unsure; people approve the rest."""
+
+
+def _mode_prompt(mode: str) -> str:
+    if mode == "watch":
+        return WATCH_PROMPT + ACT_PROMPT
+    if mode == "event":
+        return WATCH_PROMPT + EVENT_PROMPT + ACT_PROMPT
+    return ""
+
+
 NUM = re.compile(r"(?<![\w.])-?\d[\d,]*(?:\.\d+)?")
 DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 
@@ -170,6 +200,7 @@ class Run:
     untraceable: list[float] = field(default_factory=list)
     cost_usd: float | None = None
     provider: dict = field(default_factory=dict)
+    event_file: str | None = None
 
 
 def _options(run: Run) -> ClaudeAgentOptions:
@@ -195,16 +226,27 @@ def _options(run: Run) -> ClaudeAgentOptions:
         "finops": {"type": "stdio", "command": sys.executable, "args": ["-m", "finops.mcp_server"], "env": tool_env}
     }
     allowed = list(ALLOWED)
-    if run.mode == "watch":  # the only mode that can write, and only to findings.duckdb
+    if run.mode in REVIEW_MODES:  # the only modes that can write: findings.duckdb and actions.duckdb
         servers["findings"] = {
             "type": "stdio",
             "command": sys.executable,
             "args": ["-m", "finops.findings_server"],
             "env": {**tool_env, "FINOPS_RUN_ID": run.run_id},
         }
-        allowed += [f"mcp__findings__{t}" for t in FINDINGS_TOOLS]
+        act_env = {**tool_env, "FINOPS_RUN_ID": run.run_id}
+        if os.getenv("FINOPS_GOALS"):
+            act_env["FINOPS_GOALS"] = os.environ["FINOPS_GOALS"]
+        if run.event_file:
+            act_env["FINOPS_EVENT_FILE"] = run.event_file
+        servers["actions"] = {
+            "type": "stdio",
+            "command": sys.executable,
+            "args": ["-m", "finops.actions_server"],
+            "env": act_env,
+        }
+        allowed += [f"mcp__findings__{t}" for t in FINDINGS_TOOLS] + [f"mcp__actions__{t}" for t in ACTIONS_TOOLS]
     return ClaudeAgentOptions(
-        system_prompt=SYSTEM_PROMPT + (WATCH_PROMPT if run.mode == "watch" else ""),
+        system_prompt=SYSTEM_PROMPT + _mode_prompt(run.mode),
         mcp_servers=servers,
         tools=[],  # no built-in tools (no Bash, file edits or web access)
         allowed_tools=allowed,  # pre-approve only these tools
@@ -213,7 +255,7 @@ def _options(run: Run) -> ClaudeAgentOptions:
         model=provider.detect().model,  # the pinned Foundry deployment name, or the SDK default
         max_turns=BUDGETS[run.mode]["turns"],
         max_budget_usd=BUDGETS[run.mode]["usd"],
-        hooks={"PreToolUse": [HookMatcher(matcher="mcp__(finops|findings)__.*", hooks=[budget_guard])]},
+        hooks={"PreToolUse": [HookMatcher(matcher="mcp__(finops|findings|actions)__.*", hooks=[budget_guard])]},
     )
 
 
@@ -238,8 +280,8 @@ async def _ask(prompt: str, run: Run) -> None:
     run.answer = "\n".join(text).strip()
 
 
-async def answer(question: str, mode: str = "qa") -> Run:
-    run = Run(run_id=str(uuid.uuid4()), mode=mode)
+async def answer(question: str, mode: str = "qa", event_file: str | None = None) -> Run:
+    run = Run(run_id=str(uuid.uuid4()), mode=mode, event_file=event_file)
     prov = provider.detect()
     run.provider = prov.describe()
     if not prov.ready:
@@ -249,7 +291,7 @@ async def answer(question: str, mode: str = "qa") -> Run:
         return run
     await _ask(question, run)
     run.untraceable = figure_check(run.answer, run.tool_texts)
-    if run.untraceable and run.ending == "running" and mode != "watch":  # a watch rerun would redo the whole review
+    if run.untraceable and run.ending == "running" and mode not in REVIEW_MODES:  # a rerun would redo the review
         # One regeneration, with the failing figures named.
         retry = (
             f"{question}\n\nYour previous answer used figures that no tool returned: {run.untraceable}. "
@@ -259,8 +301,8 @@ async def answer(question: str, mode: str = "qa") -> Run:
         run.untraceable = figure_check(run.answer, run.tool_texts)
     tool_error = any('"status": "error"' in t for t in run.tool_texts)
     if run.ending == "running":
-        # In a watch, a tool error (say, a team with no budget) is part of what it reviews, not a failure.
-        run.ending = "failed" if (run.untraceable or (tool_error and mode != "watch")) else "success"
+        # In a watch or event run, a tool error (say, a team with no budget) is part of what it reviews, not a failure.
+        run.ending = "failed" if (run.untraceable or (tool_error and mode not in REVIEW_MODES)) else "success"
     if run.ending == "budget_exhausted":
         run.answer = "INCOMPLETE (run budget reached) - partial findings:\n\n" + run.answer
     elif run.untraceable:
