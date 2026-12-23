@@ -7,7 +7,7 @@ import uuid
 
 import pytest
 
-from finops import agent, findings, pipeline, provider, tools, watch
+from finops import agent, findings, pipeline, proposals, provider, tools, watch
 
 ANOMALY = {"kind": "anomaly", "scope_type": "application", "scope": "intake-classifier", "topic": "2026-11-20"}
 UNALLOC = {"kind": "allocation", "scope_type": "team", "scope": "Unallocated", "topic": "unallocated"}
@@ -16,8 +16,10 @@ UNALLOC = {"kind": "allocation", "scope_type": "team", "scope": "Unallocated", "
 @pytest.fixture(autouse=True)
 def fresh_memory():
     findings.path().unlink(missing_ok=True)
+    proposals.path().unlink(missing_ok=True)
     yield
     findings.path().unlink(missing_ok=True)
+    proposals.path().unlink(missing_ok=True)
 
 
 def rec(base, **kw):
@@ -67,7 +69,7 @@ def test_only_watch_mode_can_write(monkeypatch):
     qa = agent._options(agent.Run("r1", "qa"))
     assert "findings" not in qa.mcp_servers and not any("findings" in t for t in qa.allowed_tools)
     w = agent._options(agent.Run("r2", "watch"))
-    assert set(w.mcp_servers) == {"finops", "findings"}
+    assert set(w.mcp_servers) == {"finops", "findings", "actions"}
     assert {f"mcp__findings__{t}" for t in agent.FINDINGS_TOOLS} <= set(w.allowed_tools)
     env = w.mcp_servers["findings"]["env"]
     assert env["FINOPS_RUN_ID"] == "r2" and not any("ANTHROPIC" in k or "FOUNDRY" in k for k in env)
@@ -77,7 +79,7 @@ def test_only_watch_mode_can_write(monkeypatch):
 
 # --- the runner, with a fake agent that does what the real one is instructed to do -------------------
 def fake_agent(record=(), resolve=(), bad_figure=False):
-    async def ask(prompt, mode="qa"):
+    async def ask(prompt, mode="qa", event_file=None):
         assert mode == "watch" and "latest data date" in prompt
         run = agent.Run(str(uuid.uuid4()), mode, ending="success", answer="1 new, 0 still open, 0 resolved")
         run.provider = {"provider": "fake"}
