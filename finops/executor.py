@@ -37,8 +37,10 @@ def plan(p: dict) -> dict:
     steps = {
         "notify": lambda: f"Message {owner}: {prm['message']}",
         "open_ticket": lambda: f"Open a work item for {owner}: {prm['title']}",
-        "set_budget_alert": lambda: f"PUT budget for {prm['scope_type']} {prm['scope']}: amount {prm['amount']}, "
-        f"alerts at {prm['thresholds']}% (Microsoft.Consumption/budgets)",
+        "set_budget_alert": lambda: (
+            f"PUT budget for {prm['scope_type']} {prm['scope']}: amount {prm['amount']}, "
+            f"alerts at {prm['thresholds']}% (Microsoft.Consumption/budgets)"
+        ),
         "switch_model": lambda: f"Point {p['application']} from {prm['from_model']} to {prm['to_model']}",
         "change_deployment_tier": lambda: f"Change {prm['resource_id']} from {prm['from_tier']} to {prm['to_tier']}",
     }
