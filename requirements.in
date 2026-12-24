@@ -1,6 +1,6 @@
 duckdb>=1.1
 pandas>=2.2
-mcp>=2.0,<3
-claude-agent-sdk>=0.2
+mcp>=2.4.0,<3
+claude-agent-sdk>=0.2.200
 azure-kusto-data>=7.0
 azure-identity>=1.19
