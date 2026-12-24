@@ -136,3 +136,30 @@ reach its secrets and managed identities, so give the Logic App's identity the C
 Operator role on that job only.
 Proposals and receipts live in `$FINOPS_DATA/actions.duckdb`, separate from the curated store and the
 findings memory.
+
+## Data residency, deployment-type prices and PTU sizing (guide step 20)
+
+Where a model runs decides where data is processed, and each deployment type has its own price:
+
+| Deployment type | Processed in | Example: gpt-5.6-sol input, Australia East |
+|---|---|---|
+| Global | Any region where the model runs | $4.00 per 1M tokens |
+| Data Zone | Anywhere in the zone (US, EU or Asia Pacific; Asia Pacific spans several countries) | $4.80 |
+| Regional | Only the deployment's region | $5.00 |
+
+- `model_deployments.csv`: model × deployment type × region, with that deployment's token prices. A row with
+  no prices records availability only; tools never borrow another deployment type's price.
+- `app_requirements.csv` gains `data_boundary` (`none`, `data_zone`, `region`) and `home_region`.
+  `recommend_model` only considers deployments inside the boundary, says when the current model is outside
+  it (`move_for_residency`, `no_compliant_model`) and lists the provisioned options in the boundary.
+- `ptu_specs.csv`: Microsoft's PTU sizing table (tokens per minute per PTU, output weight, minimum and step).
+  `ptu_vs_paygo` takes `region`, prices both sides at the same deployment type there, sizes PTUs from
+  `peak_rpm` and tokens per request, and returns the break-even utilisation per weighted token.
+- Prices come from Microsoft's Azure Retail Prices API (public, list prices). Refresh them daily, before the
+  pipeline, so they stay under 30 days old:
+
+      python -m finops.sources.azure_prices --region australiaeast
+
+  It writes `retail_prices_raw.csv`, updates prices in `model_deployments.csv` and `service_prices.csv`, and
+  lists meters it couldn't read instead of guessing. Microsoft's pages sometimes disagree on availability:
+  confirm a deployment in your subscription before committing to it.

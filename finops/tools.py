@@ -461,19 +461,27 @@ def recommend_model(
     region: str | None = None,
     today: str | None = None,
     db: Path | None = None,
+    data_boundary: str | None = None,
+    home_region: str | None = None,
 ) -> dict:
     """Cheapest approved model that meets the app's needs and passes its quality bar, priced on the
-    app's real token mix. Never recommends a model without an eval result for that app."""
+    app's real token mix. Never recommends a model without an eval result for that app. With a data
+    boundary (region or data_zone), only deployment types that keep processing inside it count, priced at
+    that deployment type's own rates."""
     con = _con(db)
     catalog = _catalog(con)
     if not catalog:
         return _error("no model catalog loaded (model_catalog.csv)")
-    req_row = con.execute(
-        "SELECT needs_tools, api, min_context_tokens, quality_bar FROM dim_app_requirements WHERE application=?",
-        [application],
-    ).fetchone()
-    if not req_row:
+    req = _requirements(con, application)
+    if not req:
         return _error(f"no requirements recorded for {application} (app_requirements.csv)")
+    boundary = (data_boundary or req["data_boundary"]).strip().lower()
+    if boundary not in BOUNDARIES:
+        return _error(f"data_boundary must be one of {sorted(BOUNDARIES)}")
+    home = (home_region or (region if boundary != "none" else None) or req["home_region"] or "").lower() or None
+    if boundary != "none" and not home:
+        return _error(f"data_boundary {boundary} needs home_region (the region the data must stay in)")
+    req_row = (req["needs_tools"], req["api"], req["min_context_tokens"], req["quality_bar"])
     s, e = _window(con, start, end)
     mix = _mix(con, application, s, e)
     if not mix:
@@ -492,11 +500,39 @@ def recommend_model(
     if model not in catalog:
         return _error(f"current model {model} is not in the model catalog")
 
-    current_cost = _cost(catalog[model], tin, tc, tw, tout) * per_month
+    def placed(name: str, m: dict) -> tuple[dict | None, str, list[str], bool]:
+        """(priced model, deployment, reasons it can't be ranked, offered inside the boundary at all)."""
+        if boundary == "none":
+            return m, "global_standard (catalog price)", [], True
+        allowed_types = ALLOWED_PAYGO[boundary]
+        deps = _deployments(con, name, home)
+        allowed = [d for d in deps if d["deployment_type"] in allowed_types]
+        if not allowed:
+            have = sorted({d["deployment_type"] for d in deps})
+            where = f" (offered there only as {', '.join(have)})" if have else ""
+            return None, "", [f"not offered as {' or '.join(allowed_types)} in {home}{where}"], False
+        priced = [d for d in allowed if _priced(d)]
+        if not priced:
+            dep = allowed[0]["deployment_type"]
+            return None, dep, [f"no {dep} price for {home} in model_deployments.csv"], True
+        d = min(priced, key=lambda x: x["pi"] + x["po"])
+        pw = d["pw"] if d["pw"] is not None else m["pw"]
+        return (
+            {**m, "pi": d["pi"], "pc": d["pc"] if d["pc"] is not None else d["pi"], "pw": pw, "po": d["po"]},
+            (d["deployment_type"] + (f" ({d['data_zone']} zone)" if d["data_zone"] else "")),
+            [],
+            True,
+        )
+
+    cur_m, cur_dep, cur_why, current_compliant = placed(model, catalog[model])
+    # An offered but unpriced current deployment is costed at the catalog (Global) price and flagged.
+    current_cost = _cost(cur_m or catalog[model], tin, tc, tw, tout) * per_month
     cur_eval = _latest_eval(con, application, model)
     candidates, excluded = [], []
     for name, m in catalog.items():
-        reasons = _exclusions(m, req_row[:3], region, today_d)
+        reasons = _exclusions(m, req_row[:3], region if boundary == "none" else None, today_d)
+        pm, dep, why, _offered = placed(name, m)
+        reasons += why
         if reasons:
             excluded.append({"model": name, "reasons": reasons})
             continue
@@ -504,23 +540,53 @@ def recommend_model(
         candidates.append(
             {
                 "model": name,
-                "monthly_cost": round(_cost(m, tin, tc, tw, tout) * per_month, 2),
+                "deployment": dep,
+                "monthly_cost": round(_cost(pm, tin, tc, tw, tout) * per_month, 2),
                 "pass_rate": ev[0] if ev else None,
                 "meets_quality_bar": (ev[0] >= bar) if ev else None,
                 "eval": f"{ev[1]}, {ev[2]} cases, {ev[3]}" if ev else "no eval for this app",
             }
         )
     candidates.sort(key=lambda c: c["monthly_cost"])
-    current_ok = cur_eval is not None and cur_eval[0] >= bar
+    current_ok = cur_eval is not None and cur_eval[0] >= bar and current_compliant
     passing = [c for c in candidates if c["meets_quality_bar"]]
     cheaper_pass = [c for c in passing if c["monthly_cost"] < current_cost and c["model"] != model]
     best = cheaper_pass[0] if cheaper_pass else None
     if not current_ok and passing and not best:
-        best = passing[0]  # quality first: the cheapest model that passes, even if it costs more
-    limit = best["monthly_cost"] if best else current_cost
+        best = passing[0]  # quality or residency first: the cheapest model that passes, even if it costs more
+    limit = best["monthly_cost"] if best else (current_cost if current_compliant else float("inf"))
     untested = [c["model"] for c in candidates if c["pass_rate"] is None and c["monthly_cost"] < limit]
+    provisioned = (
+        sorted(
+            r[0]
+            for r in con.execute(
+                "SELECT model FROM dim_model_deployments WHERE region = ? AND deployment_type = ?",
+                [home, "regional_provisioned" if boundary == "region" else "data_zone_provisioned"],
+            ).fetchall()
+        )
+        if boundary != "none"
+        else []
+    )
 
-    if best and best["monthly_cost"] < current_cost:
+    if not current_compliant and best:
+        status, next_step = (
+            "move_for_residency",
+            f"{model} can't run inside the {boundary} boundary ({cur_why[0]}); move to {best['model']}",
+        )
+    elif not current_compliant and untested:
+        status, next_step = (
+            "candidate_needs_eval",
+            f"{model} can't run inside the {boundary} boundary; run the {application} eval set on: "
+            + ", ".join(untested),
+        )
+    elif not current_compliant:
+        status = "no_compliant_model"
+        next_step = f"no approved pay-as-you-go model runs inside the {boundary} boundary in {home}; " + (
+            f"price provisioned throughput with ptu_vs_paygo for: {', '.join(provisioned)}"
+            if provisioned
+            else "no provisioned option is recorded either"
+        )
+    elif best and best["monthly_cost"] < current_cost:
         status, next_step = "recommended", f"canary {best['model']} on a share of traffic, then switch"
     elif best:
         status, next_step = "upgrade_for_quality", f"current model is below the {bar:.0%} bar; move to {best['model']}"
@@ -533,10 +599,17 @@ def recommend_model(
         "application": application,
         "currency": _currency(con),
         "status": status,
+        "data_boundary": boundary,
+        "home_region": home,
         "current": {
             "model": model,
             "monthly_cost": round(current_cost, 2),
             "pass_rate": cur_eval[0] if cur_eval else None,
+            "deployment": cur_dep or None,
+            "inside_boundary": current_compliant,
+            "priced_at": "deployment price"
+            if cur_m and not cur_why
+            else "catalog Global price (deployment price missing)",
         },
         "quality_bar": bar,
         "recommendation": (
@@ -546,7 +619,10 @@ def recommend_model(
         "candidates": candidates,
         "excluded": excluded,
         "next_step": next_step,
-        "assumptions": "same token mix and cached share as the window, scaled to 30 days; catalog list prices",
+        "provisioned_options_in_boundary": provisioned,
+        "boundary_note": _boundary_note(con, boundary, home),
+        "assumptions": "same token mix and cached share as the window, scaled to 30 days; list prices of the "
+        "deployment type shown on each candidate (catalog prices are Global Standard)",
     }
     return _price_check(_envelope(con, str(s), str(e), data), catalog, today_d)
 
@@ -777,19 +853,31 @@ LOG_PLANS = {"analytics", "basic"}
 class _Prices:
     """Looks up service prices and records which were used, missing, unverified or stale."""
 
-    def __init__(self, con, today: date, overrides: dict | None):
+    def __init__(self, con, today: date, overrides: dict | None, region: str | None = None):
         rows = con.execute(
             "SELECT service, sku, meter, unit, price, region, source, verified, price_as_of FROM dim_service_prices"
         ).fetchall()
-        self.rows = {f"{s}/{k}/{m}": (u, p, r, src, v, a) for s, k, m, u, p, r, src, v, a in rows}
-        self.overrides, self.today = overrides or {}, today
+        self.rows: dict[str, list[tuple]] = {}
+        for s, k, m, u, p, r, src, v, a in rows:
+            self.rows.setdefault(f"{s}/{k}/{m}", []).append((u, p, r, src, v, a))
+        self.overrides, self.today, self.region = overrides or {}, today, region
         self.used, self.missing, self.unverified, self.stale = [], [], [], []
+
+    def _pick(self, key: str):
+        """The row for the asked region, else a region-neutral row, else the first row (its region is reported)."""
+        rows = self.rows.get(key) or []
+        exact = [r for r in rows if self.region and (r[2] or "").lower() == self.region.lower()]
+        neutral = [r for r in rows if (r[2] or "").lower() in ("", "global")]
+        for found in (exact, neutral, rows):
+            if found:
+                return found[0]
+        return None
 
     def get(self, key: str) -> float | None:
         if key in self.overrides:
             self.used.append({"price": key, "value": self.overrides[key], "source": "supplied with the question"})
             return float(self.overrides[key])
-        row = self.rows.get(key)
+        row = self._pick(key)
         if not row or row[1] is None:
             self.missing.append(key)
             return None
@@ -834,6 +922,81 @@ class _Prices:
         return out
 
 
+DEPLOYMENT_TYPES = {
+    "global_standard", "data_zone_standard", "regional_standard",
+    "global_provisioned", "data_zone_provisioned", "regional_provisioned", "global_batch", "data_zone_batch",
+}  # fmt: skip
+BOUNDARIES = {"none", "data_zone", "region"}
+# Pay-as-you-go deployment types that keep processing inside each data boundary.
+ALLOWED_PAYGO = {
+    "none": ("global_standard", "data_zone_standard", "regional_standard"),
+    "data_zone": ("data_zone_standard", "regional_standard"),
+    "region": ("regional_standard",),
+}
+
+
+def _deployments(con, model: str, region: str | None) -> list[dict]:
+    """Where a model can run in a region, with each deployment type's own token prices (may be blank)."""
+    cols = ["deployment_type", "data_zone", "pi", "pc", "pw", "po", "source", "verified", "price_as_of"]
+    rows = con.execute(
+        "SELECT deployment_type, data_zone, price_input_per_1m, price_cached_per_1m, price_cache_write_per_1m, "
+        "price_output_per_1m, source, verified, price_as_of FROM dim_model_deployments WHERE model = ? AND region = ?",
+        [model, region],
+    ).fetchall()
+    return [dict(zip(cols, r, strict=True)) for r in rows]
+
+
+def _priced(d: dict) -> bool:
+    return d["pi"] is not None and d["po"] is not None
+
+
+def _requirements(con, application: str) -> dict | None:
+    """The app's requirements; data_boundary and home_region default to none when the file predates them."""
+    have = {r[0] for r in con.execute("DESCRIBE dim_app_requirements").fetchall()}
+    extra = [c for c in ("data_boundary", "home_region") if c in have]
+    cols = ["needs_tools", "api", "min_context_tokens", "quality_bar", *extra]
+    row = con.execute(
+        f"SELECT {', '.join(cols)} FROM dim_app_requirements WHERE application=?",  # noqa: S608  # nosec B608
+        [application],
+    ).fetchone()
+    if not row:
+        return None
+    req = dict(zip(cols, row, strict=True))
+    req["data_boundary"] = (req.get("data_boundary") or "none").strip().lower()
+    req["home_region"] = (req.get("home_region") or "").strip().lower() or None
+    return req
+
+
+def _boundary_note(con, boundary: str, home: str | None) -> str | None:
+    if boundary == "region":
+        return f"Regional deployments only: prompts and responses are processed only in {home}"
+    if boundary == "data_zone":
+        zones = {
+            r[0]
+            for r in con.execute(
+                "SELECT DISTINCT data_zone FROM dim_model_deployments WHERE region = ? AND data_zone <> ''", [home]
+            ).fetchall()
+            if r[0]
+        }
+        if "apac" in zones:
+            return (
+                "the Asia Pacific data zone processes data anywhere in Asia Pacific (several countries); "
+                "use data_boundary region for single-country residency"
+            )
+        return "data zone deployments process data anywhere in the zone (US or EU member states)"
+    return None
+
+
+def _ptu_spec(con, model: str) -> dict | None:
+    cols = ["input_tpm_per_ptu", "output_weight", "gdz_min", "gdz_step", "regional_min", "regional_step",
+            "latency_target", "source"]  # fmt: skip
+    row = con.execute(
+        f"SELECT {', '.join(cols)} FROM dim_ptu_specs WHERE model = ?",  # noqa: S608  # nosec B608 - fixed columns
+        [model],
+    ).fetchone()
+    return dict(zip(cols, row, strict=True)) if row else None
+
+
 def _bad_overrides(overrides) -> str | None:
     if overrides is None:
         return None
@@ -850,6 +1013,9 @@ def _token_month(m: dict, tin: float, tout: float, cached_share: float) -> float
     return ((tin - cached) * m["pi"] + cached * m["pc"] + tout * m["po"]) / 1e6
 
 
+PAYGO_TYPE = {"global": "global_standard", "data_zone": "data_zone_standard", "regional": "regional_standard"}
+
+
 def ptu_vs_paygo(
     application: str | None = None,
     input_tokens_month: float | None = None,
@@ -862,27 +1028,29 @@ def ptu_vs_paygo(
     today: str | None = None,
     overrides: dict | None = None,
     db: Path | None = None,
+    region: str | None = None,
+    peak_rpm: float | None = None,
+    input_tokens_per_request: float | None = None,
+    output_tokens_per_request: float | None = None,
 ) -> dict:
     """Monthly cost of a provisioned (PTU) deployment vs pay-as-you-go for the same tokens, for an existing
-    application (last 30 days) or a hypothetical workload. PTUs are billed every hour, used or not."""
+    application (last 30 days) or a hypothetical workload. PTUs are billed every hour, used or not.
+    Pay-as-you-go is priced at the same deployment type (global, data zone or regional) in `region` when that
+    price is recorded. With peak_rpm and per-request token sizes, PTUs are sized from Microsoft's sizing table,
+    and the break-even utilisation is worked out per weighted token."""
     if deployment not in PTU_DEPLOYMENTS:
         return _error(f"deployment must be one of {sorted(PTU_DEPLOYMENTS)}")
     if not 0 <= cached_share <= 0.95 or not 0 <= async_share <= 1:
         return _error("cached_share must be 0-0.95 and async_share 0-1")
     if err := _bad_overrides(overrides):
         return _error(err)
-    if ptus is None:
-        if deployment not in PTU_MIN:
-            return _error("give ptus for a regional deployment: its minimum varies by model")
-        ptus, ptu_note = PTU_MIN[deployment], "smallest deployment allowed; the PTUs you need come from peak load"
-    else:
-        floor = PTU_MIN.get(deployment, 1)
-        if ptus < floor or (deployment in PTU_MIN and ptus % PTU_STEP):
-            return _error(f"{deployment} deployments start at {floor} PTUs in steps of {PTU_STEP}")
-        ptu_note = "PTU count as given"
+    sizing = (peak_rpm, input_tokens_per_request, output_tokens_per_request)
+    if any(v is not None for v in sizing) and not all(v is not None and v > 0 for v in sizing):
+        return _error("to size PTUs give peak_rpm, input_tokens_per_request and output_tokens_per_request, all > 0")
     con = _con(db)
     catalog = _catalog(con)
     today_d = date.fromisoformat(today) if today else date.today()
+    region = region.lower() if region else None
     start = end = None
     if application:
         s, e = _window(con, None, None)
@@ -892,7 +1060,8 @@ def ptu_vs_paygo(
         model, dtype, _req, tin, tc, tw, tout = mix
         if dtype == "provisioned":
             return _error(f"{application} already runs on provisioned capacity; use capacity_check")
-        paygo = _cost(catalog[model], tin, tc, tw, tout) * 30 / ((e - s).days + 1)
+        scale = 30 / ((e - s).days + 1)
+        tin, tc, tw, tout = tin * scale, tc * scale, tw * scale, tout * scale
         start, end = str(s), str(e)
         basis = f"{application}'s token mix for {s} to {e}, scaled to 30 days"
     else:
@@ -902,23 +1071,99 @@ def ptu_vs_paygo(
             return _error("token volumes must be non-negative")
         if model not in catalog:
             return _error(f"model {model} is not in the model catalog")
-        paygo = _token_month(catalog[model], input_tokens_month, output_tokens_month, cached_share)
+        tin, tc, tw, tout = input_tokens_month, input_tokens_month * cached_share, 0.0, output_tokens_month
         basis = "the token volumes given"
 
-    prices = _Prices(con, today_d, overrides)
+    # Pay-as-you-go at the same deployment type, in the region when its price is recorded.
+    paygo_type = PAYGO_TYPE[deployment]
+    m, paygo_basis = catalog[model], "Global Standard catalog price"
+    if region:
+        deps = {d["deployment_type"]: d for d in _deployments(con, model, region)}
+        d = deps.get(paygo_type)
+        if d and _priced(d):
+            m = {**m, "pi": d["pi"], "pc": d["pc"] if d["pc"] is not None else d["pi"], "po": d["po"]}
+            m["pw"] = d["pw"] if d["pw"] is not None else m["pw"]
+            paygo_basis = f"{paygo_type} price in {region} ({d['source']}, as of {d['price_as_of']})"
+        elif deployment != "global":
+            m, paygo_basis = None, f"no {paygo_type} price for {model} in {region} in model_deployments.csv"
+    elif deployment != "global":
+        paygo_basis += f"; {paygo_type} usually costs more: give region for its own price"
+    paygo = _cost(m, tin, tc, tw, tout) if m else None
+
+    # PTU size: given, sized from peak load, or the smallest allowed deployment.
+    spec = _ptu_spec(con, model)
+    if spec:
+        floor, step = (
+            (spec["regional_min"], spec["regional_step"])
+            if deployment == "regional"
+            else (spec["gdz_min"], spec["gdz_step"])
+        )
+    else:
+        floor, step = PTU_MIN.get(deployment), PTU_STEP
+    needed = None
+    if peak_rpm is not None and spec:
+        per_request = input_tokens_per_request + output_tokens_per_request * spec["output_weight"]
+        needed = peak_rpm * per_request / spec["input_tpm_per_ptu"]
+    if ptus is None:
+        if floor is None:
+            return _error("give ptus for a regional deployment: no PTU sizing is recorded for this model")
+        if needed is not None:
+            ptus = max(floor, math.ceil(needed / step) * step)
+            ptu_note = f"sized for {peak_rpm:g} requests a minute at peak ({needed:.1f} PTUs before rounding)"
+        else:
+            ptus, ptu_note = floor, "smallest deployment allowed; the PTUs you need come from peak load"
+    else:
+        if floor is not None and (ptus < floor or ptus % step):
+            return _error(f"{deployment} deployments of {model} start at {floor} PTUs in steps of {step}")
+        ptu_note = "PTU count as given"
+
+    prices = _Prices(con, today_d, overrides, region)
     rate = prices.get(f"aoai_ptu/{deployment}/hourly")
-    discount = prices.get("aoai_ptu/global/reservation_1y_max_discount") if deployment == "global" else None
-    month_rate = prices.get("aoai_ptu/global/reservation_1m") if deployment == "global" else None
-    batch = prices.get("aoai_batch/global/discount") if async_share else None
-    hourly = ptus * HOURS_PER_MONTH * rate if rate is not None else None
-    reserved = hourly * (1 - discount) if hourly is not None and discount is not None else None
-    reserved_1m = ptus * month_rate if month_rate is not None else None
+    month_rate = prices.get(f"aoai_ptu/{deployment}/reservation_1m")
+    year_rate = prices.get(f"aoai_ptu/{deployment}/reservation_1y")
+    batch = prices.get("aoai_batch/global/discount") if async_share and paygo is not None else None
+    per_ptu = {
+        "hourly": rate * HOURS_PER_MONTH if rate is not None else None,
+        "reservation_1m": month_rate,
+        "reservation_1y": year_rate / 12 if year_rate is not None else None,
+    }
+    hourly, reserved_1m, reserved = (ptus * v if v is not None else None for v in per_ptu.values())
     options = [x for x in (hourly, reserved_1m, reserved) if x is not None]
     cheapest_ptu = min(options) if options else None
-    if cheapest_ptu is None:
+
+    breakeven = None
+    if spec and paygo and options:
+        weighted_m = ((tin - tc) + tout * spec["output_weight"]) / 1e6
+        capacity_m = spec["input_tpm_per_ptu"] * 60 * HOURS_PER_MONTH / 1e6
+        best_per_ptu = min(v for v in per_ptu.values() if v is not None)
+        ptu_per_m, paygo_per_m = best_per_ptu / capacity_m, paygo / weighted_m if weighted_m else None
+        if paygo_per_m:
+            breakeven = {
+                "weighted_tokens_month_m": round(weighted_m, 1),
+                "capacity_per_ptu_month_m": round(capacity_m, 2),
+                "ptu_cost_per_1m_weighted_at_full_use": round(ptu_per_m, 2),
+                "paygo_cost_per_1m_weighted": round(paygo_per_m, 2),
+                "utilisation_needed": round(ptu_per_m / paygo_per_m, 3),
+                "output_weight": spec["output_weight"],
+            }
+
+    if paygo is None:
+        verdict = f"cannot compare: {paygo_basis}"
+    elif cheapest_ptu is None:
         verdict = "cannot compare: no PTU price"
+    elif breakeven and breakeven["utilisation_needed"] > 1:
+        verdict = (
+            "pay-as-you-go is cheaper at any utilisation: PTU costs "
+            f"{breakeven['ptu_cost_per_1m_weighted_at_full_use']} per 1M weighted tokens even at full use, "
+            f"pay-as-you-go {breakeven['paygo_cost_per_1m_weighted']}"
+        )
     elif paygo < cheapest_ptu:
         verdict = "pay-as-you-go is cheaper"
+    elif breakeven:
+        verdict = (
+            "PTU may be cheaper, but only while average utilisation stays above "
+            f"{breakeven['utilisation_needed']:.0%}; check with capacity_check before buying"
+        )
     else:
         verdict = (
             "PTU may be cheaper, but only if busiest-hour traffic keeps the deployment near 75% utilisation; "
@@ -929,21 +1174,31 @@ def ptu_vs_paygo(
         "basis": basis,
         "model": model,
         "deployment": deployment,
-        "paygo_monthly": round(paygo, 2),
+        "region": region,
+        "paygo_monthly": round(paygo, 2) if paygo is not None else None,
+        "paygo_basis": paygo_basis,
         "ptus": ptus,
         "ptu_note": ptu_note,
+        "ptus_needed_for_peak": round(needed, 1) if needed is not None else None,
         "ptu_hourly_monthly": round(hourly, 2) if hourly is not None else None,
         "ptu_reserved_1m_monthly": round(reserved_1m, 2) if reserved_1m is not None else None,
         "ptu_reserved_1y_monthly": round(reserved, 2) if reserved is not None else None,
         "cheapest_ptu_monthly": round(cheapest_ptu, 2) if cheapest_ptu is not None else None,
-        "ptu_minus_paygo_monthly": round(cheapest_ptu - paygo, 2) if cheapest_ptu is not None else None,
+        "ptu_minus_paygo_monthly": round(cheapest_ptu - paygo, 2) if cheapest_ptu is not None and paygo else None,
         "ptu_to_paygo_ratio": round(cheapest_ptu / paygo, 1) if cheapest_ptu and paygo else None,
+        "break_even": breakeven,
+        "latency_target": (
+            f"{spec['latency_target']} (generation speed at the stated utilisation; not time to first token)"
+            if spec
+            else None
+        ),
+        "sizing_source": spec["source"] if spec else None,
         "batch_saving_monthly": round(paygo * async_share * batch, 2) if batch is not None else None,
         "verdict": verdict,
-        "assumptions": f"{HOURS_PER_MONTH} hours a month; PTUs billed every hour whether used or not; reserved = "
-        "hourly x (1 - maximum advertised one-year discount); 1-month reservation = PTUs x monthly rate; ratio = "
-        "cheapest PTU option / pay-as-you-go, which "
-        "is also how many times today's volume pay-as-you-go would need to reach to cost the same",
+        "assumptions": f"{HOURS_PER_MONTH} hours a month; PTUs billed every hour whether used or not; reservations "
+        "at their list price per PTU (one month, or one year divided by 12); output tokens weighted as the sizing "
+        "table says; cached input doesn't use PTU capacity; Batch has no Regional option, so its saving applies "
+        "to global or data zone batch only",
     }
     return prices.finish(_envelope(con, start, end, data))
 

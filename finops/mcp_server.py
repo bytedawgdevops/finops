@@ -70,12 +70,20 @@ def forecast(application: str, horizon_months: int = 3, saving_pct: float = 0.0,
 
 
 @server.tool(annotations=RO)
-def recommend_model(application: str, region: str | None = None) -> dict:
+def recommend_model(
+    application: str,
+    region: str | None = None,
+    data_boundary: str | None = None,
+    home_region: str | None = None,
+) -> dict:
     """Which model this application should use: the cheapest approved model that meets its needs
     (tools, API, context, region) and passes its quality bar on its own eval set, priced on its real
-    token mix for the last 30 days. Status: recommended, upgrade_for_quality, candidate_needs_eval
-    (cheaper models exist but have no eval yet), keep_current or not_applicable (provisioned)."""
-    return tools.recommend_model(application, region=region)
+    token mix for the last 30 days. data_boundary (none, data_zone or region; default from the app's
+    requirements) limits candidates to deployment types that keep processing inside it, priced at that
+    type's own rates in home_region. Status: recommended, upgrade_for_quality, candidate_needs_eval,
+    move_for_residency (current model can't run inside the boundary), no_compliant_model, keep_current
+    or not_applicable (provisioned)."""
+    return tools.recommend_model(application, region=region, data_boundary=data_boundary, home_region=home_region)
 
 
 @server.tool(annotations=RO)
@@ -120,11 +128,18 @@ def ptu_vs_paygo(
     ptus: int | None = None,
     async_share: float = 0.0,
     overrides: dict | None = None,
+    region: str | None = None,
+    peak_rpm: float | None = None,
+    input_tokens_per_request: float | None = None,
+    output_tokens_per_request: float | None = None,
 ) -> dict:
     """Provisioned throughput (PTU) vs pay-as-you-go monthly cost, for an existing application or for given
-    monthly input/output tokens and model. deployment: global, data_zone or regional. ptus defaults to the
-    smallest deployment. async_share = share of traffic that could use Batch. overrides = prices you were
-    given, keyed 'service/sku/meter'. Reports which prices are unverified or missing."""
+    monthly input/output tokens and model. deployment: global, data_zone or regional; give region (e.g.
+    australiaeast) to price both sides at that deployment type's own rates there. Give peak_rpm with the
+    average input and output tokens per request to size the PTUs from Microsoft's sizing table; otherwise
+    ptus defaults to the smallest deployment. Returns the break-even utilisation per weighted token.
+    async_share = share of traffic that could use Batch (global or data zone only). overrides = prices you
+    were given, keyed 'service/sku/meter'. Reports which prices are unverified or missing."""
     return tools.ptu_vs_paygo(
         application,
         input_tokens_month,
@@ -135,6 +150,10 @@ def ptu_vs_paygo(
         ptus,
         async_share,
         overrides=overrides,
+        region=region,
+        peak_rpm=peak_rpm,
+        input_tokens_per_request=input_tokens_per_request,
+        output_tokens_per_request=output_tokens_per_request,
     )
 
 

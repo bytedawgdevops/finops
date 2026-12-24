@@ -9,6 +9,7 @@ DATA = Path(os.getenv("FINOPS_DATA", Path(__file__).resolve().parent.parent / "d
 # Microsoft FinOps toolkit open data (Services.csv): maps resource types to FOCUS service categories.
 OPEN_DATA = Path(os.getenv("FINOPS_OPEN_DATA", Path(__file__).resolve().parent.parent / "data-ref" / "finops-toolkit"))
 AI_CATEGORY = "AI and Machine Learning"
+REFERENCE = Path(__file__).resolve().parent.parent / "data-ref" / "finops"
 DB = DATA / "finops.duckdb"
 RECONCILE_TOLERANCE = 0.05  # 5% - agree this with your finance partner
 # Table names and schemas below are constants, never user input.
@@ -26,7 +27,22 @@ ADVICE_TABLES = [
     (
         "dim_app_requirements",
         "app_requirements.csv",
-        "application VARCHAR, needs_tools BOOLEAN, api VARCHAR, min_context_tokens BIGINT, quality_bar DOUBLE",
+        "application VARCHAR, needs_tools BOOLEAN, api VARCHAR, min_context_tokens BIGINT, quality_bar DOUBLE, "
+        "data_boundary VARCHAR, home_region VARCHAR",
+    ),
+    (
+        "dim_model_deployments",
+        "model_deployments.csv",
+        "model VARCHAR, deployment_type VARCHAR, region VARCHAR, data_zone VARCHAR, price_input_per_1m DOUBLE, "
+        "price_cached_per_1m DOUBLE, price_cache_write_per_1m DOUBLE, price_output_per_1m DOUBLE, source VARCHAR, "
+        "verified BOOLEAN, price_as_of DATE",
+    ),
+    (
+        "dim_ptu_specs",
+        "ptu_specs.csv",
+        "model VARCHAR, input_tpm_per_ptu BIGINT, output_weight DOUBLE, gdz_min BIGINT, gdz_step BIGINT, "
+        "regional_min BIGINT, regional_step BIGINT, latency_target VARCHAR, source VARCHAR, verified BOOLEAN, "
+        "as_of DATE",
     ),
     (
         "dim_model_eval",
@@ -69,6 +85,8 @@ def build(db_path: Path | None = None) -> None:
     # missing, and the advice tools then say what is not loaded instead of failing the whole build.
     for table, name, schema in ADVICE_TABLES:
         path = DATA / name
+        if not path.exists() and (REFERENCE / name).exists():
+            path = REFERENCE / name  # verified reference data shipped in the image (step 20)
         if path.exists():
             con.execute(f"CREATE OR REPLACE TABLE {table} AS SELECT * FROM read_csv_auto(?)", [str(path)])  # noqa: S608  # nosec B608
         else:

@@ -1,0 +1,13 @@
+model,input_tpm_per_ptu,output_weight,gdz_min,gdz_step,regional_min,regional_step,latency_target,source,verified,as_of
+gpt-6.2-sol,2950,5,15,5,25,25,99% > 50 TPS,"Microsoft Learn PTU sizing table, checked 2026-12-24; weight = price ratio",True,2026-12-24
+gpt-6.1-sol,3000,5,15,5,25,25,99% > 50 TPS,"Microsoft Learn PTU sizing table, checked 2026-12-24; weight = price ratio",True,2026-12-24
+gpt-6-sol,3000,5,15,5,15,5,99% > 80 TPS,"Microsoft Learn PTU sizing table, checked 2026-12-24",True,2026-12-24
+gpt-6-luna,59400,5,15,5,15,5,99% > 100 TPS,"Microsoft Learn PTU sizing table, checked 2026-12-24; weight = price ratio",True,2026-12-24
+gpt-5.6-terra,3000,6,15,5,15,5,99% > 70 TPS,"Microsoft Learn PTU sizing table, checked 2026-12-24",True,2026-12-24
+gpt-5.6-sol,1200,6,15,5,15,5,99% > 80 TPS,"Microsoft Learn PTU sizing table, checked 2026-12-24",True,2026-12-24
+gpt-5.4,2400,6,15,5,50,50,99% > 50 TPS,"Microsoft Learn PTU sizing table, checked 2026-12-24",True,2026-12-24
+gpt-5.4-mini,7900,6,15,5,25,25,99% > 100 TPS,"Microsoft Learn PTU sizing table, checked 2026-12-24",True,2026-12-24
+gpt-5.1,4750,8,15,5,50,50,99% > 50 TPS,"Microsoft Learn PTU sizing table, checked 2026-12-24",True,2026-12-24
+gpt-5-mini,23750,8,15,5,25,25,99% > 80 TPS,"Microsoft Learn PTU sizing table, checked 2026-12-24",True,2026-12-24
+gpt-4.1,3000,4,15,5,50,50,99% > 80 TPS,"Microsoft Learn PTU sizing table, checked 2026-12-24",True,2026-12-24
+gpt-4.1-mini,14900,4,15,5,25,25,99% > 90 TPS,"Microsoft Learn PTU sizing table, checked 2026-12-24",True,2026-12-24

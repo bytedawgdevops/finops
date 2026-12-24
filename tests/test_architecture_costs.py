@@ -13,10 +13,10 @@ def test_small_workload_stays_on_paygo():
     d = t.ptu_vs_paygo(**SUPPORT)["data"]
     assert d["paygo_monthly"] == 144.0  # 32M x $2 + 8M x $10
     assert d["ptus"] == 15 and d["ptu_hourly_monthly"] == 10950.0  # 15 x 730 h x $1
-    assert d["ptu_reserved_1y_monthly"] == pytest.approx(3285.0)
+    assert d["ptu_reserved_1y_monthly"] == pytest.approx(3315.0)  # 15 x $2,652 / 12 (verified one-year price)
     assert d["ptu_reserved_1m_monthly"] == 3900.0  # 15 x $260
-    assert d["cheapest_ptu_monthly"] == pytest.approx(3285.0) and d["ptu_minus_paygo_monthly"] == pytest.approx(3141.0)
-    assert d["verdict"] == "pay-as-you-go is cheaper" and d["ptu_to_paygo_ratio"] == 22.8
+    assert d["cheapest_ptu_monthly"] == pytest.approx(3315.0) and d["ptu_minus_paygo_monthly"] == pytest.approx(3171.0)
+    assert d["verdict"] == "pay-as-you-go is cheaper" and d["ptu_to_paygo_ratio"] == 23.0
     assert "list prices" in d["price_basis"]
 
 
@@ -24,15 +24,14 @@ def test_small_workload_stays_on_paygo():
 def test_large_workload_can_favour_ptu():
     d = t.ptu_vs_paygo(**{**SUPPORT, "input_tokens_month": 2e9, "output_tokens_month": 4e8})["data"]
     assert d["paygo_monthly"] > d["cheapest_ptu_monthly"] and d["verdict"].startswith("PTU may be cheaper")
-    assert "75%" in d["verdict"]
+    assert "utilisation stays above 86%" in d["verdict"]  # $221 / 129.2M capacity vs $2.00 per weighted 1M
 
 
-# Unverified prices are named and make the result partial; old prices make it stale
-def test_unverified_and_stale_prices_are_flagged():
+# PTU prices are verified Australia East list prices; old prices make the result stale
+def test_ptu_prices_verified_and_stale_flagged():
     r = t.ptu_vs_paygo(**SUPPORT)
-    assert r["status"] == "partial" and "aoai_ptu/global/hourly" in r["note"]
-    assert all(p["verified"] is False for p in r["data"]["prices_used"])
-    assert {p["region"] for p in r["data"]["prices_used"]} == {"global"}
+    assert r["status"] == "ok" and all(p["verified"] is True for p in r["data"]["prices_used"])
+    assert {p["region"] for p in r["data"]["prices_used"]} == {"australiaeast"}
     assert t.ptu_vs_paygo(**{**SUPPORT, "today": "2027-02-01"})["status"] == "stale"
 
 
@@ -55,7 +54,8 @@ def test_ptu_input_validation():
     assert t.ptu_vs_paygo(**SUPPORT, deployment="moon")["status"] == "error"
     assert t.ptu_vs_paygo(**SUPPORT, ptus=12)["status"] == "error"  # below the minimum
     assert t.ptu_vs_paygo(**SUPPORT, ptus=17)["status"] == "error"  # not a step of 5
-    assert t.ptu_vs_paygo(**SUPPORT, deployment="regional")["status"] == "error"  # needs ptus
+    assert t.ptu_vs_paygo(**SUPPORT, deployment="regional")["data"]["ptus"] == 25  # gpt-6.2-sol regional minimum
+    assert t.ptu_vs_paygo(**SUPPORT, deployment="regional", ptus=30)["status"] == "error"  # steps of 25
     assert t.ptu_vs_paygo(model="gpt-6.1-terra", today=T)["status"] == "error"
 
 
@@ -70,8 +70,9 @@ def test_rag_missing_prices_left_out():
     assert lines["model tokens"] == 72.0 and lines["AI Search (serverless)"] == pytest.approx(
         200 * 0.2712 + 2 * 0.246, abs=0.01
     )
-    assert lines["embeddings"] is None and lines["semantic cache (Redis)"] is None
-    assert not d["total_complete"] and d["total_monthly"] == pytest.approx(72.0 + 54.73, abs=0.01)
+    assert lines["embeddings"] == pytest.approx(0.11)  # 5M x $0.022 (verified Australia East regional meter)
+    assert lines["semantic cache (Redis)"] is None
+    assert not d["total_complete"] and d["total_monthly"] == pytest.approx(72.0 + 54.73 + 0.11, abs=0.01)
     assert r["status"] == "partial" and "redis/managed/node" in r["note"]
 
 
