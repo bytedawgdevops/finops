@@ -172,3 +172,16 @@ tokens-per-minute quota the highest surge needs, and (with a model) the normal m
 surge, and the extra per surge week on both a 30-day and a 4.33-week basis. Pass its peak requests per
 minute to `ptu_vs_paygo`. Example: 180,000 queries, 70% in 22 × 10 business hours, 5× surge →
 9.55 / 19.1 / 95.5 requests a minute (2× factor); $3,402 extra per surge week on gpt-5.6-sol Regional.
+
+### Voice agent cost per call (`voice_call_cost`)
+
+Prices an inbound AI phone agent per call and per month: carrier minutes and number rental (Twilio, US or
+Australia; local, toll-free or Australian mobile numbers), audio streaming, speech-to-text, text-to-speech and
+model tokens, plus any fixed costs. Pipelines: `voice_live_standard`, `voice_live_lite`, or
+`speech_plus_model` (Azure Speech with a catalog model and an optional 2K/10K/50K-hour speech commitment).
+With `customers` and `price_per_customer` it returns gross margin against a target, the price that meets it,
+how many calls a customer can include, and the overage price per call. For Voice Live it also shows tokens
+per minute per call against the default 100,000-token quota. Azure Communication Services no longer takes
+new phone-number customers (since 23 October 2026), so phone prices are a carrier's. Example: 60,000 calls of
+3.5 minutes on 250 US local numbers with Voice Live Standard → $0.146 a call and 64.6% margin at $99;
+70% needs $116.66.

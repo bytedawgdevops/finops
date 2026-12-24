@@ -262,5 +262,39 @@ def traffic_profile(
     )  # fmt: skip
 
 
+@server.tool(annotations=RO)
+def voice_call_cost(
+    calls_month: float,
+    avg_call_minutes: float,
+    pipeline: str = "voice_live_standard",
+    country: str = "us",
+    number_type: str = "local",
+    phone_numbers: int = 1,
+    model: str | None = None,
+    agent_talk_share: float = 0.45,
+    chars_per_second: float = 15,
+    turns_per_call: int = 10,
+    input_tokens_per_turn: int = 3000,
+    output_tokens_per_turn: int = 90,
+    cached_share: float = 0.5,
+    stt_commitment: str = "none",
+    fixed_monthly: float = 0.0,
+    customers: int | None = None,
+    price_per_customer: float | None = None,
+    target_margin: float = 0.70,
+    overrides: dict | None = None,
+) -> dict:
+    """Cost per call and per month of an inbound AI phone agent: carrier minutes and numbers (Twilio, country
+    us or au; number_type local, toll_free, or mobile in au), audio streaming, speech-to-text, text-to-speech
+    and model tokens; the pipeline is voice_live_standard, voice_live_lite or speech_plus_model (Speech + model,
+    stt_commitment none/2k/10k/50k). With customers and price_per_customer: gross margin vs target_margin, the
+    price that meets it, included calls per customer and overage price. Missing prices are listed, never filled."""
+    return tools.voice_call_cost(
+        calls_month, avg_call_minutes, pipeline, country, number_type, phone_numbers, model, agent_talk_share,
+        chars_per_second, turns_per_call, input_tokens_per_turn, output_tokens_per_turn, cached_share,
+        stt_commitment, fixed_monthly, customers, price_per_customer, target_margin, overrides=overrides,
+    )  # fmt: skip
+
+
 if __name__ == "__main__":
     server.run("stdio")

@@ -214,6 +214,10 @@ BUDGETS = [
 # Azure pricing calculator or Retail Prices API figures for your region, and set verified to True for those.
 TRACKER = "third-party pricing tracker, Dec 2026"
 REPORTED = "reported in review feedback, Dec 2026; not found on a Microsoft page"
+RETAIL_US = "Azure Retail Prices API, US East (Azure Speech)"
+RETAIL_US2 = "Azure Retail Prices API, US East 2 (Voice Live API meters)"
+TWILIO_US = "Twilio US voice pricing page (twilio.com/en-us/voice/pricing/us)"
+TWILIO_AU = "Twilio Australia voice pricing page; shows $ without naming the currency, read as USD"
 SERVICE_PRICE_COLUMNS = ["service", "sku", "meter", "unit", "price", "region", "source", "verified", "price_as_of"]
 SERVICE_PRICES = [
     # Provisioned throughput: Azure Retail Prices API, Australia East, checked 2026-12-24 (step 20).
@@ -240,6 +244,40 @@ SERVICE_PRICES = [
      PRICE_AS_OF),
     ("embeddings", "text-embedding-3-small", "tokens", "1M tokens", 0.022, "australiaeast",
      RETAIL + " (regional meter)", True, VERIFIED_ON),
+    # Voice agents (voice_call_cost), checked 2026-12-24. Phone lines come from a carrier: Azure Communication
+    # Services stopped taking new customers for phone numbers on 2026-10-23 (retires 2028-09-30).
+    ("phone", "twilio_us_local", "inbound", "minute", 0.0085, "us", TWILIO_US, True, VERIFIED_ON),
+    ("phone", "twilio_us_local", "number", "number-month", 1.15, "us", TWILIO_US, True, VERIFIED_ON),
+    ("phone", "twilio_us_toll_free", "inbound", "minute", 0.0220, "us", TWILIO_US, True, VERIFIED_ON),
+    ("phone", "twilio_us_toll_free", "number", "number-month", 2.15, "us", TWILIO_US, True, VERIFIED_ON),
+    ("phone", "twilio_au_local", "inbound", "minute", 0.0100, "au", TWILIO_AU, True, VERIFIED_ON),
+    ("phone", "twilio_au_local", "number", "number-month", 3.00, "au", TWILIO_AU, True, VERIFIED_ON),
+    ("phone", "twilio_au_mobile", "inbound", "minute", 0.0100, "au", TWILIO_AU, True, VERIFIED_ON),
+    ("phone", "twilio_au_mobile", "number", "number-month", 8.25, "au", TWILIO_AU, True, VERIFIED_ON),
+    ("phone", "twilio_au_toll_free", "inbound", "minute", 0.0500, "au", TWILIO_AU, True, VERIFIED_ON),
+    ("phone", "twilio_au_toll_free", "number", "number-month", 20.00, "au", TWILIO_AU, True, VERIFIED_ON),
+    ("phone", "twilio", "media_streams", "minute", 0.0044, "global", TWILIO_US + "; same on the AU page", True,
+     VERIFIED_ON),
+    ("voice_live", "standard", "text_input", "1M tokens", 0.66, "eastus2", RETAIL_US2, True, VERIFIED_ON),
+    ("voice_live", "standard", "text_cached", "1M tokens", 0.10, "eastus2", RETAIL_US2, True, VERIFIED_ON),
+    ("voice_live", "standard", "text_output", "1M tokens", 2.64, "eastus2", RETAIL_US2, True, VERIFIED_ON),
+    ("voice_live", "standard", "speech_audio_input", "1M tokens", 15.00, "eastus2", RETAIL_US2, True, VERIFIED_ON),
+    ("voice_live", "standard", "speech_audio_output", "1M tokens", 26.00, "eastus2", RETAIL_US2, True, VERIFIED_ON),
+    ("voice_live", "lite", "text_input", "1M tokens", 0.11, "eastus2", RETAIL_US2, True, VERIFIED_ON),
+    ("voice_live", "lite", "text_cached", "1M tokens", 0.04, "eastus2", RETAIL_US2, True, VERIFIED_ON),
+    ("voice_live", "lite", "text_output", "1M tokens", 0.44, "eastus2", RETAIL_US2, True, VERIFIED_ON),
+    ("voice_live", "lite", "speech_audio_input", "1M tokens", 15.00, "eastus2", RETAIL_US2, True, VERIFIED_ON),
+    ("voice_live", "lite", "speech_audio_output", "1M tokens", 25.00, "eastus2", RETAIL_US2, True, VERIFIED_ON),
+    ("speech", "s1", "speech_to_text", "audio-hour", 1.00, "eastus", RETAIL_US, True, VERIFIED_ON),
+    ("speech", "s1", "neural_tts", "1M characters", 15.00, "eastus", RETAIL_US, True, VERIFIED_ON),
+    ("speech", "commit_2k", "monthly", "month (2,000 audio-hours)", 1600.00, "eastus", RETAIL_US, True, VERIFIED_ON),
+    ("speech", "commit_2k", "overage", "audio-hour", 0.80, "eastus", RETAIL_US, True, VERIFIED_ON),
+    ("speech", "commit_10k", "monthly", "month (10,000 audio-hours)", 6500.00, "eastus", RETAIL_US, True,
+     VERIFIED_ON),
+    ("speech", "commit_10k", "overage", "audio-hour", 0.65, "eastus", RETAIL_US, True, VERIFIED_ON),
+    ("speech", "commit_50k", "monthly", "month (50,000 audio-hours)", 25000.00, "eastus", RETAIL_US, True,
+     VERIFIED_ON),
+    ("speech", "commit_50k", "overage", "audio-hour", 0.50, "eastus", RETAIL_US, True, VERIFIED_ON),
 ]  # fmt: skip
 
 
