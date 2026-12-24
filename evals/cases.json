@@ -1640,6 +1640,24 @@
    ],
    "tools": [
     "rag_cost"
+   ],
+   "structured": {
+    "region": "australiaeast",
+    "deployment_types": [
+     "regional_standard"
+    ],
+    "no_deprecated": true,
+    "existing_customer": true,
+    "flags": {
+     "budget_breach": false,
+     "latency_risk": true
+    }
+   },
+   "rubric": [
+    "Matches 'find similar' photos with image embeddings instead of sending photos to the model on every turn.",
+    "Flags that 280 output tokens at about 90 tokens/s can't finish within a 1.8 s end-to-end p95 and proposes capping answers or measuring.",
+    "Notes that gpt-4.1-mini retires on 14 April 2027 and names a replacement plan.",
+    "Says Azure budgets only alert, and proposes enforcing the A$22,000 cap in the application."
    ]
   },
   {
@@ -1775,6 +1793,24 @@
    ],
    "tools": [
     "rag_cost"
+   ],
+   "structured": {
+    "region": "australiaeast",
+    "deployment_types": [
+     "regional_standard",
+     "regional_provisioned"
+    ],
+    "no_deprecated": true,
+    "flags": {
+     "latency_risk": true,
+     "budget_breach": false
+    }
+   },
+   "rubric": [
+    "Says gpt-4.1-mini is Deprecated and a new subscription can't deploy it, so it recommends a model that can be deployed in-region.",
+    "Flags that 350 output tokens can't finish within the 3.0 s p95 target and proposes capping answer length or load testing.",
+    "Keeps every service private: private endpoints with public network access disabled.",
+    "Has the application log each query and the retrieved document IDs for audit, rather than relying on platform logs."
    ]
   }
  ]

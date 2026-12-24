@@ -114,6 +114,10 @@ Rules:
   infrastructure arguments (hosting, private endpoints, DNS zones, parsed pages, blob GB, log GB). A latency
   target (for example p95 time to first token) is unverified until a load test passes; no deployment type
   guarantees time to first token.
+- Evaluation summary block: only when the question asks for it, end the answer with one fenced json block,
+  no figures in it: {"deployments": [{"model": "...", "deployment_type": "regional_standard", "region":
+  "australiaeast"}], "flags": {"budget_breach": false, "latency_risk": true, "not_deployable": false}}. List
+  every model deployment you recommend, spelled as the tools spell them.
 - Batch: when a workload includes work that can wait (document indexing, chunking, summaries, ticket QA,
   nightly evaluations, backfills), recommend the Batch API: 24-hour target turnaround at 50% less than Global
   Standard, with no real-time SLA.
