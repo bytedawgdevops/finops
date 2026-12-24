@@ -163,3 +163,12 @@ Where a model runs decides where data is processed, and each deployment type has
   It writes `retail_prices_raw.csv`, updates prices in `model_deployments.csv` and `service_prices.csv`, and
   lists meters it couldn't read instead of guessing. Microsoft's pages sometimes disagree on availability:
   confirm a deployment in your subscription before committing to it.
+
+### Traffic, quotas and surge costs (`traffic_profile`)
+
+Works out requests per minute from monthly volume so the agent never does that arithmetic itself:
+business-hours average, peak (busiest-minute factor as a range, default 1.5×, 2× and 3×) and surge, the
+tokens-per-minute quota the highest surge needs, and (with a model) the normal month, a whole month at
+surge, and the extra per surge week on both a 30-day and a 4.33-week basis. Pass its peak requests per
+minute to `ptu_vs_paygo`. Example: 180,000 queries, 70% in 22 × 10 business hours, 5× surge →
+9.55 / 19.1 / 95.5 requests a minute (2× factor); $3,402 extra per surge week on gpt-5.6-sol Regional.

@@ -236,5 +236,31 @@ def agent_loop_cost(
     )
 
 
+@server.tool(annotations=RO)
+def traffic_profile(
+    queries_month: float,
+    business_hours_share: float = 0.7,
+    working_days: int = 22,
+    hours_per_day: float = 10,
+    peak_factors: list[float] | None = None,
+    surge_multiplier: float = 1.0,
+    surge_weeks: float = 0,
+    input_tokens_per_request: float | None = None,
+    output_tokens_per_request: float | None = None,
+    model: str | None = None,
+    deployment: str = "global",
+    region: str | None = None,
+) -> dict:
+    """Requests per minute from monthly volume: business-hours average, peak (peak_factors, default 1.5, 2
+    and 3 x the average) and surge (x surge_multiplier), plus the tokens-per-minute quota the highest surge
+    needs. With model and tokens per request: normal month, whole month at surge, extra per surge week on a
+    30-day and a 4.33-week basis, and a month with surge_weeks of surge, at the deployment type's price in
+    region. Use its peak requests per minute for ptu_vs_paygo."""
+    return tools.traffic_profile(
+        queries_month, business_hours_share, working_days, hours_per_day, peak_factors, surge_multiplier,
+        surge_weeks, input_tokens_per_request, output_tokens_per_request, model, deployment, region,
+    )  # fmt: skip
+
+
 if __name__ == "__main__":
     server.run("stdio")
