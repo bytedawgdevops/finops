@@ -12,7 +12,8 @@ T = "2026-12-24"
 PREFIX, INPUT, OUTPUT = 4.32e9, 4.536e9, 504e6  # 1.8M turns: 2,400 fixed + 120 user tokens in, 280 out
 APPAREL = {"model": "gpt-4.1-mini", "region": "australiaeast", "deployment": "regional", "search_sku": "s1",
            "search_replicas": 2, "embedding_tokens_month": 162_500 * 300 + 1_800_000 * 120,
-           "image_embeddings_month": 162_500 + 112_500, "conversations_month": 450_000, "today": T}  # fmt: skip
+           "image_embeddings_month": 162_500 + 112_500, "conversations_month": 450_000, "today": T,
+           "existing_customer": True}  # gpt-4.1-mini is Deprecated: priced as an existing customer  # fmt: skip
 
 
 def lines(r):
@@ -41,9 +42,9 @@ def test_apparel_as_specified_prices_photos():
 
 
 def test_search_prices_follow_the_region():
-    au = t.rag_cost(1e6, 1e5, "gpt-4.1-mini", search_sku="basic", region="australiaeast", today=T)
+    au = t.rag_cost(1e6, 1e5, "gpt-6-luna", search_sku="basic", region="australiaeast", today=T)
     assert lines(au)["AI Search (basic)"]["monthly_cost"] == 97.09 and au["status"] == "ok"
-    us = t.rag_cost(1e6, 1e5, "gpt-4.1-mini", search_sku="basic", today=T)
+    us = t.rag_cost(1e6, 1e5, "gpt-6-luna", search_sku="basic", today=T)
     assert lines(us)["AI Search (basic)"]["monthly_cost"] == 73.73
     assert us["status"] == "partial" and "ai_search/basic/search_unit" in us["note"]  # unverified US row
 

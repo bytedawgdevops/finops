@@ -40,8 +40,12 @@ def test_unapproved_and_retiring_models_are_excluded():
     d = rec("triage-assistant")["data"]
     excluded = {x["model"]: x["reasons"] for x in d["excluded"]}
     assert "not on the approved-models list" in excluded["gpt-6-astra"]
-    assert any("retires" in r for r in excluded["gpt-5.6-terra"])
-    assert {"gpt-6-astra", "gpt-5.6-terra"}.isdisjoint(c["model"] for c in d["candidates"])
+    assert "gpt-6-astra" not in {c["model"] for c in d["candidates"]}
+    # gpt-6.1-terra retires 2027-10-26 (Microsoft Learn schedule): inside the 90-day window from 2027-08-01
+    later = t.recommend_model("triage-assistant", today="2027-08-01")["data"]
+    gone = {x["model"]: x["reasons"] for x in later["excluded"]}
+    assert any("retires 2027-10-26" in r for r in gone["gpt-6.1-terra"])
+    assert "gpt-6.1-terra" not in {c["model"] for c in later["candidates"]}
 
 
 # Tool calling on a Chat Completions app rules out Responses-only models

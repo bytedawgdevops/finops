@@ -207,3 +207,15 @@ mobile numbers give 56.2% and toll-free 10.4%.
   figure (280 tokens at 90 tokens/s = 3.1 s, which misses a 1.8 s target).
 - Models retiring within 180 days now carry a warning with the date (excluded within 90 days as before);
   `recommend_model` names the cheapest passing replacement that outlives the window.
+
+### Model lifecycle and full RAG estimates
+
+- `model_lifecycle.csv` records Microsoft's lifecycle stage, retirement date and named replacements. A
+  **Deprecated** model can't be deployed by a subscription that has never deployed that version: `rag_cost`
+  returns status `not_deployable` (with the regional or global replacement) and `recommend_model` excludes it,
+  unless `existing_customer=True`. gpt-4o 2024-11-20 (Legacy, retires 2027-04-14) is priced Global and Regional.
+- `rag_cost` also prices infrastructure: Container Apps hosting (replicas, vCPU, GiB, active/idle hours), private
+  endpoints and data processed, private DNS zones, Document Intelligence pages (layout or read), Blob storage, and
+  Log Analytics with the 5 GB free allowance (Australia East prices, verified 2026-12-24).
+- Example: the South Australian clinical RAG brief (gpt-5.6-sol Regional, Basic search x2, 2 Container Apps
+  replicas, 4 private endpoints) is US$702.07 a month, A$1,057.88 ex-GST / A$1,163.67 inc-GST.

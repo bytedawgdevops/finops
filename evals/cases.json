@@ -783,13 +783,11 @@
      "gpt-6-astra"
     ],
     [
-     "gpt-5.6-terra"
+     "gpt-4.1-mini",
+     "gpt-4o"
     ],
     [
      "approved"
-    ],
-    [
-     "retir"
     ]
    ],
    "tools": [
@@ -1565,7 +1563,7 @@
   {
    "id": "apparel-01",
    "category": "residency",
-   "question": "An Australian apparel retailer hosts in Australia East and follows the Australian Privacy Principles. Its shopping concierge handles 1.8M turns a month: each carries a fixed 2,400-token system prompt and tool schema, 120 user tokens and 280 output tokens; 112,500 sessions upload one 1080x1080 photo for 'find similar' via Azure Vision embeddings, and 37,500 SKUs re-embed weekly into AI Search S1 (2 replicas). Using gpt-4.1-mini kept in Australia with 90% of the fixed prompt cached, what is the monthly cost in AUD ex and inc GST against a $22,000 ex-GST cap, can answers finish within 1.8 s, and what is the main risk?",
+   "question": "An Australian apparel retailer hosts in Australia East and follows the Australian Privacy Principles. Its shopping concierge handles 1.8M turns a month: each carries a fixed 2,400-token system prompt and tool schema, 120 user tokens and 280 output tokens; 112,500 sessions upload one 1080x1080 photo for 'find similar' via Azure Vision embeddings, and 37,500 SKUs re-embed weekly into AI Search S1 (2 replicas). Its subscription already runs gpt-4.1-mini on a Regional deployment. Using gpt-4.1-mini kept in Australia with 90% of the fixed prompt cached, what is the monthly cost in AUD ex and inc GST against a $22,000 ex-GST cap, can answers finish within 1.8 s, and what is the main risk?",
    "figures": [
     {
      "value": 3437.61,
@@ -1586,7 +1584,8 @@
        "output_tokens_per_request": 280,
        "latency_target_s": 1.8,
        "to_currency": "AUD",
-       "gst_rate": 0.1
+       "gst_rate": 0.1,
+       "existing_customer": true
       },
       "path": [
        "data",
@@ -1615,7 +1614,8 @@
        "output_tokens_per_request": 280,
        "latency_target_s": 1.8,
        "to_currency": "AUD",
-       "gst_rate": 0.1
+       "gst_rate": 0.1,
+       "existing_customer": true
       },
       "path": [
        "data",
@@ -1636,6 +1636,141 @@
      "time to first token",
      "stream",
      "3.1"
+    ]
+   ],
+   "tools": [
+    "rag_cost"
+   ]
+  },
+  {
+   "id": "clinical-01",
+   "category": "residency",
+   "question": "A South Australian hospital wants an internal clinical guidelines Q&A assistant for 500 clinicians: 2,500 PDFs (15,000 pages, 6M tokens, 10% change monthly), 25,000 queries a month in business hours, 1,500 input and 350 output tokens per query, p95 under 3.0 s, 99.9% availability, processing inside Australia East only, private networking, no training on prompts and full audit logging. The subscription is new. Which model and deployment type, what infrastructure, and what is the itemized monthly cost in USD and AUD ex and inc GST?",
+   "figures": [
+    {
+     "value": 702.07,
+     "from": {
+      "tool": "rag_cost",
+      "args": {
+       "input_tokens_month": 37500000.0,
+       "output_tokens_month": 8750000.0,
+       "model": "gpt-5.6-sol",
+       "region": "australiaeast",
+       "deployment": "regional",
+       "search_sku": "basic",
+       "search_replicas": 2,
+       "embedding_tokens_month": 1600000.0,
+       "log_gb_month": 3,
+       "conversations_month": 25000,
+       "hosting_replicas": 2,
+       "hosting_vcpu": 0.5,
+       "hosting_memory_gib": 1,
+       "hosting_active_hours": 220,
+       "private_endpoints": 4,
+       "private_dns_zones": 4,
+       "parsed_pages_month": 1500,
+       "blob_gb": 5,
+       "output_tokens_per_request": 350,
+       "latency_target_s": 3.0,
+       "to_currency": "AUD",
+       "gst_rate": 0.1
+      },
+      "path": [
+       "data",
+       "total_monthly"
+      ]
+     },
+     "tol_pct": 0.5
+    },
+    {
+     "value": 1057.88,
+     "from": {
+      "tool": "rag_cost",
+      "args": {
+       "input_tokens_month": 37500000.0,
+       "output_tokens_month": 8750000.0,
+       "model": "gpt-5.6-sol",
+       "region": "australiaeast",
+       "deployment": "regional",
+       "search_sku": "basic",
+       "search_replicas": 2,
+       "embedding_tokens_month": 1600000.0,
+       "log_gb_month": 3,
+       "conversations_month": 25000,
+       "hosting_replicas": 2,
+       "hosting_vcpu": 0.5,
+       "hosting_memory_gib": 1,
+       "hosting_active_hours": 220,
+       "private_endpoints": 4,
+       "private_dns_zones": 4,
+       "parsed_pages_month": 1500,
+       "blob_gb": 5,
+       "output_tokens_per_request": 350,
+       "latency_target_s": 3.0,
+       "to_currency": "AUD",
+       "gst_rate": 0.1
+      },
+      "path": [
+       "data",
+       "converted",
+       "total_ex_tax"
+      ]
+     },
+     "tol_pct": 0.5
+    },
+    {
+     "value": 1163.67,
+     "from": {
+      "tool": "rag_cost",
+      "args": {
+       "input_tokens_month": 37500000.0,
+       "output_tokens_month": 8750000.0,
+       "model": "gpt-5.6-sol",
+       "region": "australiaeast",
+       "deployment": "regional",
+       "search_sku": "basic",
+       "search_replicas": 2,
+       "embedding_tokens_month": 1600000.0,
+       "log_gb_month": 3,
+       "conversations_month": 25000,
+       "hosting_replicas": 2,
+       "hosting_vcpu": 0.5,
+       "hosting_memory_gib": 1,
+       "hosting_active_hours": 220,
+       "private_endpoints": 4,
+       "private_dns_zones": 4,
+       "parsed_pages_month": 1500,
+       "blob_gb": 5,
+       "output_tokens_per_request": 350,
+       "latency_target_s": 3.0,
+       "to_currency": "AUD",
+       "gst_rate": 0.1
+      },
+      "path": [
+       "data",
+       "converted",
+       "total_inc_tax"
+      ]
+     },
+     "tol_pct": 0.5
+    }
+   ],
+   "mentions": [
+    [
+     "gpt-5.6-sol"
+    ],
+    [
+     "Regional"
+    ],
+    [
+     "Deprecated",
+     "gpt-4.1-mini"
+    ],
+    [
+     "4.4",
+     "176",
+     "170",
+     "cap"
     ]
    ],
    "tools": [
