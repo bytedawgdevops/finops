@@ -1,0 +1,21 @@
+model,deployment_type,region,data_zone,price_input_per_1m,price_cached_per_1m,price_cache_write_per_1m,price_output_per_1m,source,verified,price_as_of
+gpt-5.6-sol,global_standard,australiaeast,,4.0,0.4,5.0,20.0,"Azure Retail Prices API, Australia East (Std Gl meters)",True,2026-12-24
+gpt-5.6-sol,data_zone_standard,australiaeast,apac,4.8,0.48,6.0,24.0,"Azure Retail Prices API, Australia East (Std DZ meters)",True,2026-12-24
+gpt-5.6-sol,regional_standard,australiaeast,,5.0,0.5,6.25,25.0,"Azure Retail Prices API, Australia East (Std Rg meters)",True,2026-12-24
+gpt-4.1-mini,global_standard,australiaeast,,0.4,0.1,0.0,1.6,"Azure Retail Prices API, Australia East (Std Gl meters)",True,2026-12-24
+gpt-4.1-mini,regional_standard,australiaeast,,0.44,0.11,0.0,1.76,"Azure Retail Prices API, Australia East (regnl meters)",True,2026-12-24
+gpt-6.2-astra,data_zone_standard,australiaeast,apac,,,,,"Microsoft Learn region availability, checked 2026-12-24",True,2026-12-24
+gpt-6.2-sol,data_zone_standard,australiaeast,apac,,,,,"Microsoft Learn region availability, checked 2026-12-24",True,2026-12-24
+gpt-6.1-terra,data_zone_standard,australiaeast,apac,,,,,"Microsoft Learn region availability, checked 2026-12-24",True,2026-12-24
+gpt-6-luna,data_zone_standard,australiaeast,apac,,,,,"Microsoft Learn region availability, checked 2026-12-24",True,2026-12-24
+gpt-5.6-sol,regional_provisioned,australiaeast,,,,,,"Microsoft Learn region availability, checked 2026-12-24",True,2026-12-24
+gpt-5.4,regional_provisioned,australiaeast,,,,,,"Microsoft Learn region availability, checked 2026-12-24",True,2026-12-24
+gpt-5.4-mini,regional_provisioned,australiaeast,,,,,,"Microsoft Learn region availability, checked 2026-12-24",True,2026-12-24
+gpt-5.2,regional_provisioned,australiaeast,,,,,,"Microsoft Learn region availability, checked 2026-12-24",True,2026-12-24
+gpt-5.1,regional_provisioned,australiaeast,,,,,,"Microsoft Learn region availability, checked 2026-12-24",True,2026-12-24
+gpt-5,regional_provisioned,australiaeast,,,,,,"Microsoft Learn region availability, checked 2026-12-24",True,2026-12-24
+gpt-5-mini,regional_provisioned,australiaeast,,,,,,"Microsoft Learn region availability, checked 2026-12-24",True,2026-12-24
+gpt-4.1,regional_provisioned,australiaeast,,,,,,"Microsoft Learn region availability, checked 2026-12-24",True,2026-12-24
+gpt-4.1-mini,regional_provisioned,australiaeast,,,,,,"Microsoft Learn region availability, checked 2026-12-24",True,2026-12-24
+gpt-4o,regional_provisioned,australiaeast,,,,,,"Microsoft Learn region availability, checked 2026-12-24",True,2026-12-24
+gpt-4o-mini,regional_provisioned,australiaeast,,,,,,"Microsoft Learn region availability, checked 2026-12-24",True,2026-12-24

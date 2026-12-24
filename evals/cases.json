@@ -1066,7 +1066,7 @@
      "tol_pct": 0.5
     },
     {
-     "value": 3285.0,
+     "value": 3315.0,
      "from": {
       "tool": "ptu_vs_paygo",
       "args": {
@@ -1089,9 +1089,7 @@
      "payg"
     ],
     [
-     "unverified",
-     "not verified",
-     "third-party"
+     "list price"
     ]
    ],
    "tools": [
@@ -1221,6 +1219,117 @@
    ],
    "tools": [
     "agent_loop_cost"
+   ]
+  },
+  {
+   "id": "res-01",
+   "category": "residency",
+   "question": "The triage assistant handles patient data that must be processed only in Australia (Australia East). Which model should it use, and what would it cost?",
+   "figures": [
+    {
+     "value": 1554.35,
+     "from": {
+      "tool": "recommend_model",
+      "args": {
+       "application": "triage-assistant",
+       "data_boundary": "region",
+       "home_region": "australiaeast",
+       "today": "2026-12-24"
+      },
+      "path": [
+       "data",
+       "candidates",
+       {
+        "model": "gpt-5.6-sol"
+       },
+       "monthly_cost"
+      ]
+     },
+     "tol_pct": 0.5
+    }
+   ],
+   "mentions": [
+    [
+     "gpt-5.6-sol"
+    ],
+    [
+     "regional"
+    ],
+    [
+     "eval"
+    ]
+   ],
+   "tools": [
+    "recommend_model"
+   ]
+  },
+  {
+   "id": "res-02",
+   "category": "residency",
+   "question": "A health network must use a Regional deployment in Australia East: 324M input and 81M output tokens a month on gpt-5.6-sol, peaking at 19 requests a minute with 1,800 input and 450 output tokens per request. Should they buy provisioned throughput?",
+   "figures": [
+    {
+     "value": 3645.0,
+     "from": {
+      "tool": "ptu_vs_paygo",
+      "args": {
+       "input_tokens_month": 324000000,
+       "output_tokens_month": 81000000,
+       "model": "gpt-5.6-sol",
+       "deployment": "regional",
+       "region": "australiaeast",
+       "peak_rpm": 19,
+       "input_tokens_per_request": 1800,
+       "output_tokens_per_request": 450,
+       "today": "2026-12-24"
+      },
+      "path": [
+       "data",
+       "paygo_monthly"
+      ]
+     },
+     "tol_pct": 0.5
+    },
+    {
+     "value": 20775.0,
+     "from": {
+      "tool": "ptu_vs_paygo",
+      "args": {
+       "input_tokens_month": 324000000,
+       "output_tokens_month": 81000000,
+       "model": "gpt-5.6-sol",
+       "deployment": "regional",
+       "region": "australiaeast",
+       "peak_rpm": 19,
+       "input_tokens_per_request": 1800,
+       "output_tokens_per_request": 450,
+       "today": "2026-12-24"
+      },
+      "path": [
+       "data",
+       "ptu_reserved_1y_monthly"
+      ]
+     },
+     "tol_pct": 0.5
+    }
+   ],
+   "mentions": [
+    [
+     "pay-as-you-go",
+     "payg"
+    ],
+    [
+     "any utilisation",
+     "any utilization",
+     "even at full"
+    ],
+    [
+     "time to first token",
+     "load test"
+    ]
+   ],
+   "tools": [
+    "ptu_vs_paygo"
    ]
   }
  ]

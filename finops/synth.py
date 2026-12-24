@@ -77,6 +77,9 @@ CATALOG_COLUMNS = [
     "long_context_threshold",  # input tokens per request; published only on the Azure pricing page
 ]
 LIST = "Azure Global Standard list price via third-party trackers"
+VERIFIED_ON = "2026-12-24"
+RETAIL = "Azure Retail Prices API, Australia East"
+RETAIL_GL = RETAIL + " (Std Gl meters)"
 # Microsoft Learn (PTU sizing, normalized token weights) gives long-context and 12-hour cache-write prices as
 # fixed multiples of each model's short-context input price. Rows below apply those multiples to the base
 # price, so they are only as verified as the base price. GPT-6.1 Terra and GPT-5.6 aren't in that table.
@@ -102,16 +105,82 @@ MODEL_CATALOG = [
     ("gpt-5.6-terra", "medium", 2.00, 0.20, 2.50, 12.00, 400_000, 128_000, "any",
      "australiaeast;eastus2", "2027-02-28", True, "input/output list price; rest illustrative", PRICE_AS_OF,
      None, None, None, None, None),
+    # Step 20: verified against the Azure Retail Prices API (Australia East, Global Standard meters) and the
+    # Microsoft Learn retirement schedule on 2026-12-24. Context window and approval are illustrative.
+    ("gpt-5.6-sol", "large", 4.00, 0.40, 5.00, 20.00, 400_000, 128_000, "any",
+     "australiaeast;eastus2", "2028-01-11", True, RETAIL_GL + "; context and approval illustrative", VERIFIED_ON,
+     8.00, 0.80, 30.00, None, None),
+    # gpt-4.1 models don't charge cache writes (charged from GPT-5.6 on). Deprecated: retires 2027-04-14.
+    ("gpt-4.1-mini", "small", 0.40, 0.10, 0.0, 1.60, 1_000_000, 32_000, "any",
+     "australiaeast;eastus2", "2027-04-14", False, RETAIL_GL + "; deprecated, context illustrative", VERIFIED_ON,
+     None, None, None, None, None),
+]  # fmt: skip
+
+# Step 20: where each model can run, by deployment type and region, with that deployment's own token prices.
+# Data residency depends on the deployment type, not on the region the resource sits in:
+#   global_*      processed in any region where the model runs
+#   data_zone_*   processed anywhere in the data zone (us, eu or apac; apac spans several countries)
+#   regional_*    processed only in the deployment's region
+# Prices are per 1M tokens (short context). A row without prices records availability only: the tools
+# report the price as missing instead of borrowing another deployment type's price.
+DEPLOYMENT_COLUMNS = [
+    "model", "deployment_type", "region", "data_zone", "price_input_per_1m", "price_cached_per_1m",
+    "price_cache_write_per_1m", "price_output_per_1m", "source", "verified", "price_as_of",
+]  # fmt: skip
+AVAIL = "Microsoft Learn region availability, checked 2026-12-24"
+MODEL_DEPLOYMENTS = [
+    ("gpt-5.6-sol", "global_standard", "australiaeast", "", 4.00, 0.40, 5.00, 20.00, RETAIL_GL, True, VERIFIED_ON),
+    ("gpt-5.6-sol", "data_zone_standard", "australiaeast", "apac", 4.80, 0.48, 6.00, 24.00,
+     RETAIL + " (Std DZ meters)", True, VERIFIED_ON),
+    ("gpt-5.6-sol", "regional_standard", "australiaeast", "", 5.00, 0.50, 6.25, 25.00,
+     RETAIL + " (Std Rg meters)", True, VERIFIED_ON),
+    ("gpt-4.1-mini", "global_standard", "australiaeast", "", 0.40, 0.10, 0.0, 1.60, RETAIL_GL, True, VERIFIED_ON),
+    ("gpt-4.1-mini", "regional_standard", "australiaeast", "", 0.44, 0.11, 0.0, 1.76,
+     RETAIL + " (regnl meters)", True, VERIFIED_ON),
+    *[(m, "data_zone_standard", "australiaeast", "apac", None, None, None, None, AVAIL, True, VERIFIED_ON)
+      for m in ("gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna")],
+    *[(m, "regional_provisioned", "australiaeast", "", None, None, None, None, AVAIL, True, VERIFIED_ON)
+      for m in ("gpt-5.6-sol", "gpt-5.4", "gpt-5.4-mini", "gpt-5.2", "gpt-5.1", "gpt-5", "gpt-5-mini",
+                "gpt-4.1", "gpt-4.1-mini", "gpt-4o", "gpt-4o-mini")],
+]  # fmt: skip
+
+# Step 20: provisioned throughput sizing, from Microsoft Learn "Determine PTU sizing for a workload"
+# (checked 2026-12-24). input_tpm_per_ptu = input tokens a minute one PTU serves; output_weight = how many
+# input tokens one output token counts as. GPT-6 models use normalized token weights; their short-output
+# weight equals the output/input Global Standard price ratio (5 for GPT-6 Sol on Microsoft Learn).
+PTU_SPEC_COLUMNS = [
+    "model", "input_tpm_per_ptu", "output_weight", "gdz_min", "gdz_step", "regional_min", "regional_step",
+    "latency_target", "source", "verified", "as_of",
+]  # fmt: skip
+SIZING = "Microsoft Learn PTU sizing table, checked 2026-12-24"
+PTU_SPECS = [
+    ("gpt-6.2-sol", 2950, 5, 15, 5, 25, 25, "99% > 50 TPS", SIZING + "; weight = price ratio", True, VERIFIED_ON),
+    ("gpt-6.1-sol", 3000, 5, 15, 5, 25, 25, "99% > 50 TPS", SIZING + "; weight = price ratio", True, VERIFIED_ON),
+    ("gpt-6-sol", 3000, 5, 15, 5, 15, 5, "99% > 80 TPS", SIZING, True, VERIFIED_ON),
+    ("gpt-6-luna", 59400, 5, 15, 5, 15, 5, "99% > 100 TPS", SIZING + "; weight = price ratio", True, VERIFIED_ON),
+    ("gpt-5.6-terra", 3000, 6, 15, 5, 15, 5, "99% > 70 TPS", SIZING, True, VERIFIED_ON),
+    ("gpt-5.6-sol", 1200, 6, 15, 5, 15, 5, "99% > 80 TPS", SIZING, True, VERIFIED_ON),
+    ("gpt-5.4", 2400, 6, 15, 5, 50, 50, "99% > 50 TPS", SIZING, True, VERIFIED_ON),
+    ("gpt-5.4-mini", 7900, 6, 15, 5, 25, 25, "99% > 100 TPS", SIZING, True, VERIFIED_ON),
+    ("gpt-5.1", 4750, 8, 15, 5, 50, 50, "99% > 50 TPS", SIZING, True, VERIFIED_ON),
+    ("gpt-5-mini", 23750, 8, 15, 5, 25, 25, "99% > 80 TPS", SIZING, True, VERIFIED_ON),
+    ("gpt-4.1", 3000, 4, 15, 5, 50, 50, "99% > 80 TPS", SIZING, True, VERIFIED_ON),
+    ("gpt-4.1-mini", 14900, 4, 15, 5, 25, 25, "99% > 90 TPS", SIZING, True, VERIFIED_ON),
 ]  # fmt: skip
 
 # What each app needs from a model. quality_bar = minimum eval pass rate to accept a model.
 APP_REQUIREMENTS = [
-    # application, needs_tools, api, min_context_tokens, quality_bar
-    ("triage-assistant", True, "responses", 32_000, 0.92),
-    ("doc-summariser", False, "chat", 16_000, 0.90),
-    ("intake-classifier", False, "chat", 4_000, 0.95),
-    ("search-assist", False, "chat", 8_000, 0.90),
+    # application, needs_tools, api, min_context_tokens, quality_bar, data_boundary, home_region
+    # data_boundary: none (any deployment type), data_zone (processing within the home region's data zone)
+    # or region (processing only in home_region, so Regional deployments only).
+    ("triage-assistant", True, "responses", 32_000, 0.92, "none", ""),
+    ("doc-summariser", False, "chat", 16_000, 0.90, "none", ""),
+    ("intake-classifier", False, "chat", 4_000, 0.95, "none", ""),
+    ("search-assist", False, "chat", 8_000, 0.90, "none", ""),
 ]
+APP_REQUIREMENT_COLUMNS = [
+    "application", "needs_tools", "api", "min_context_tokens", "quality_bar", "data_boundary", "home_region",
+]  # fmt: skip
 
 # Offline eval results (pass rate on each app's own test set). Illustrative numbers: run your own evals.
 MODEL_EVALS = [
@@ -147,13 +216,16 @@ TRACKER = "third-party pricing tracker, Dec 2026"
 REPORTED = "reported in review feedback, Dec 2026; not found on a Microsoft page"
 SERVICE_PRICE_COLUMNS = ["service", "sku", "meter", "unit", "price", "region", "source", "verified", "price_as_of"]
 SERVICE_PRICES = [
-    ("aoai_ptu", "global", "hourly", "PTU-hour", 1.00, "global", TRACKER, False, PRICE_AS_OF),
-    ("aoai_ptu", "data_zone", "hourly", "PTU-hour", 1.10, "global", TRACKER, False, PRICE_AS_OF),
-    ("aoai_ptu", "regional", "hourly", "PTU-hour", 2.00, "global", TRACKER, False, PRICE_AS_OF),
-    ("aoai_ptu", "global", "reservation_1y_max_discount", "fraction", 0.70, "global",
-     "Microsoft blog, Aug 2024: 'save up to 70%' on a one-year reservation; upper bound", False, PRICE_AS_OF),
-    ("aoai_ptu", "global", "reservation_1m", "PTU-month", 260.00, "global",
-     REPORTED + " (USD 3,900 a month for 15 PTUs)", False, PRICE_AS_OF),
+    # Provisioned throughput: Azure Retail Prices API, Australia East, checked 2026-12-24 (step 20).
+    ("aoai_ptu", "global", "hourly", "PTU-hour", 1.00, "australiaeast", RETAIL, True, VERIFIED_ON),
+    ("aoai_ptu", "data_zone", "hourly", "PTU-hour", 1.20, "australiaeast", RETAIL, True, VERIFIED_ON),
+    ("aoai_ptu", "regional", "hourly", "PTU-hour", 2.28, "australiaeast", RETAIL, True, VERIFIED_ON),
+    ("aoai_ptu", "global", "reservation_1m", "PTU-month", 260.00, "australiaeast", RETAIL, True, VERIFIED_ON),
+    ("aoai_ptu", "data_zone", "reservation_1m", "PTU-month", 312.00, "australiaeast", RETAIL, True, VERIFIED_ON),
+    ("aoai_ptu", "regional", "reservation_1m", "PTU-month", 326.00, "australiaeast", RETAIL, True, VERIFIED_ON),
+    ("aoai_ptu", "global", "reservation_1y", "PTU-year", 2652.00, "australiaeast", RETAIL, True, VERIFIED_ON),
+    ("aoai_ptu", "data_zone", "reservation_1y", "PTU-year", 3180.00, "australiaeast", RETAIL, True, VERIFIED_ON),
+    ("aoai_ptu", "regional", "reservation_1y", "PTU-year", 3324.00, "australiaeast", RETAIL, True, VERIFIED_ON),
     ("aoai_batch", "global", "discount", "fraction", 0.50, "global",
      "Microsoft Learn, Global Batch: 50% less than Global Standard, 24-hour target", True, PRICE_AS_OF),
     ("ai_search", "serverless", "compute", "CU-hour", 0.2712, "eastus", REPORTED, False, PRICE_AS_OF),
@@ -166,8 +238,8 @@ SERVICE_PRICES = [
      PRICE_AS_OF),
     ("log_analytics", "basic", "ingestion", "GB", None, "", "fill from the Azure pricing calculator", False,
      PRICE_AS_OF),
-    ("embeddings", "text-embedding-3-small", "tokens", "1M tokens", None, "", "fill from Azure OpenAI pricing", False,
-     PRICE_AS_OF),
+    ("embeddings", "text-embedding-3-small", "tokens", "1M tokens", 0.022, "australiaeast",
+     RETAIL + " (regional meter)", True, VERIFIED_ON),
 ]  # fmt: skip
 
 
@@ -257,9 +329,9 @@ def main() -> None:
         [{"resource_id": "aoai-prod/search-ptu", "capacity_tokens_per_hour": PTU_CAPACITY_TOKENS_PER_HOUR}]
     ).to_csv(DATA / "capacity.csv", index=False)
     pd.DataFrame(MODEL_CATALOG, columns=CATALOG_COLUMNS).to_csv(DATA / "model_catalog.csv", index=False)
-    pd.DataFrame(
-        APP_REQUIREMENTS, columns=["application", "needs_tools", "api", "min_context_tokens", "quality_bar"]
-    ).to_csv(DATA / "app_requirements.csv", index=False)
+    pd.DataFrame(APP_REQUIREMENTS, columns=APP_REQUIREMENT_COLUMNS).to_csv(DATA / "app_requirements.csv", index=False)
+    pd.DataFrame(MODEL_DEPLOYMENTS, columns=DEPLOYMENT_COLUMNS).to_csv(DATA / "model_deployments.csv", index=False)
+    pd.DataFrame(PTU_SPECS, columns=PTU_SPEC_COLUMNS).to_csv(DATA / "ptu_specs.csv", index=False)
     pd.DataFrame(MODEL_EVALS, columns=["application", "model", "eval_set", "cases", "pass_rate", "eval_date"]).to_csv(
         DATA / "model_evals.csv", index=False
     )

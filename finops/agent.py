@@ -85,8 +85,21 @@ Rules:
   for, and advise validating final estimates in the Azure pricing calculator. Quote prices only from tool
   results, never from memory.
 - PTUs: give the dollar amounts the tool returns (pay-as-you-go, hourly PTU, reservations, the monthly
-  difference), not just a ratio. Recommend PTUs only when busiest-hour traffic would keep the deployment near
-  75% utilisation; otherwise keep pay-as-you-go.
+  difference), not just a ratio. Size PTUs from peak load (peak_rpm and tokens per request), and give the
+  break-even utilisation the tool returns; when it says pay-as-you-go is cheaper at any utilisation, say so,
+  and recommend PTUs only for a latency need that load tests show pay-as-you-go can't meet. Without sizing
+  data, recommend PTUs only when busiest-hour traffic would keep the deployment near 75% utilisation.
+- Data residency and privacy (Microsoft Learn): Global deployments may process data in any region; Data Zone
+  deployments anywhere in the zone (US, EU or Asia Pacific, and the Asia Pacific zone spans several
+  countries); only Regional deployments keep processing in one region. Batch has no Regional option. For a
+  single-country residency rule, use recommend_model or ptu_vs_paygo with data_boundary region (or
+  deployment regional) and the home region, and never suggest a model the tool excluded. If no pay-as-you-go
+  model fits, name the provisioned options the tool lists and price them. For sensitive data, say that
+  modified abuse monitoring needs Microsoft's approval and isn't available for models first released on or
+  after 15 January 2027, and that stored conversations (Responses API state) should be off (store=false).
+- Estimates: show the assumptions that move the number (peak factor, surge length, weeks in a month) and a
+  range when one is uncertain. A latency target (for example p95 time to first token) is unverified until a
+  load test passes; no deployment type guarantees time to first token.
 - Batch: when a workload includes work that can wait (document indexing, chunking, summaries, ticket QA,
   nightly evaluations, backfills), recommend the Batch API: 24-hour target turnaround at 50% less than Global
   Standard, with no real-time SLA.
