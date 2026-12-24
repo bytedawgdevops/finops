@@ -44,6 +44,7 @@ TOOL_NAMES = [
     "rag_cost",
     "agent_loop_cost",
     "traffic_profile",
+    "voice_call_cost",
 ]
 ALLOWED = [f"mcp__finops__{t}" for t in TOOL_NAMES]
 FINDINGS_TOOLS = ["list_findings", "record_finding", "resolve_finding"]  # watch and event modes only
@@ -100,9 +101,11 @@ Rules:
   after 15 January 2027, and that stored conversations (Responses API state) should be off (store=false).
 - Estimates: show the assumptions that move the number (peak factor, surge length, weeks in a month) and a
   range when one is uncertain. For requests per minute, quotas and surge costs use traffic_profile (never
-  work them out yourself), then pass its peak requests per minute to ptu_vs_paygo. A latency target (for
-  example p95 time to first token) is unverified until a load test passes; no deployment type guarantees
-  time to first token.
+  work them out yourself), then pass its peak requests per minute to ptu_vs_paygo. For phone or voice agents
+  use voice_call_cost: phone minutes, numbers, speech and model tokens per call, and margin against a price
+  (never estimate phone or speech rates yourself); state the country and number type it assumed. A latency
+  target (for example p95 time to first token) is unverified until a load test passes; no deployment type
+  guarantees time to first token.
 - Batch: when a workload includes work that can wait (document indexing, chunking, summaries, ticket QA,
   nightly evaluations, backfills), recommend the Batch API: 24-hour target turnaround at 50% less than Global
   Standard, with no real-time SLA.

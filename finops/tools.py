@@ -1446,6 +1446,208 @@ def rag_cost(
     return prices.finish(_envelope(con, None, None, data))
 
 
+VOICE_PIPELINES = {"voice_live_standard", "voice_live_lite", "speech_plus_model"}
+VOICE_NUMBERS = {"us": {"local", "toll_free"}, "au": {"local", "mobile", "toll_free"}}
+STT_COMMITMENTS = {"none": None, "2k": 2_000, "10k": 10_000, "50k": 50_000}
+# Audio tokens a second in and out (Microsoft Learn, Voice Live token estimation).
+AUDIO_IN_PER_S = 10
+AUDIO_OUT_PER_S = 20
+VOICE_LIVE_DEFAULT_TPM = 100_000  # Voice Live default tokens per minute per resource (Microsoft Learn FAQ)
+
+
+def voice_call_cost(
+    calls_month: float,
+    avg_call_minutes: float,
+    pipeline: str = "voice_live_standard",
+    country: str = "us",
+    number_type: str = "local",
+    phone_numbers: int = 1,
+    model: str | None = None,
+    agent_talk_share: float = 0.45,
+    chars_per_second: float = 15,
+    turns_per_call: int = 10,
+    input_tokens_per_turn: int = 3_000,
+    output_tokens_per_turn: int = 90,
+    cached_share: float = 0.5,
+    stt_commitment: str = "none",
+    fixed_monthly: float = 0.0,
+    customers: int | None = None,
+    price_per_customer: float | None = None,
+    target_margin: float = 0.70,
+    today: str | None = None,
+    overrides: dict | None = None,
+    db: Path | None = None,
+) -> dict:
+    """Cost per call and per month of an inbound AI phone agent: carrier minutes and number rental (Twilio,
+    US or Australia), audio streaming, speech-to-text and text-to-speech, model tokens for turn-taking and tool
+    calls, plus fixed costs. pipeline: voice_live_standard / voice_live_lite (Azure Voice Live, priced by tier)
+    or speech_plus_model (Azure Speech + a catalog model, with optional speech-to-text commitment). With
+    customers and price_per_customer: gross margin against target_margin, the price that meets it, and how
+    many calls a customer can include at the current price."""
+    country, number_type = (country or "").lower(), (number_type or "").lower()
+    checks = [
+        (calls_month > 0 and 0 < avg_call_minutes <= 60, "calls_month must be above 0 and avg_call_minutes 0-60"),
+        (pipeline in VOICE_PIPELINES, f"pipeline must be one of {sorted(VOICE_PIPELINES)}"),
+        (country in VOICE_NUMBERS, f"country must be one of {sorted(VOICE_NUMBERS)}"),
+        (number_type in VOICE_NUMBERS.get(country, set()), f"number_type for {country} must be one of "
+         f"{sorted(VOICE_NUMBERS.get(country, set()))}"),
+        (phone_numbers >= 0, "phone_numbers must be 0 or more"),
+        (0 < agent_talk_share <= 1 and 0 < chars_per_second <= 40, "agent_talk_share 0-1, chars_per_second 0-40"),
+        (1 <= turns_per_call <= 200 and input_tokens_per_turn >= 0 and output_tokens_per_turn >= 0,
+         "turns_per_call 1-200; tokens per turn 0 or more"),
+        (0 <= cached_share <= 0.95, "cached_share must be 0-0.95"),
+        (stt_commitment in STT_COMMITMENTS, f"stt_commitment must be one of {sorted(STT_COMMITMENTS)}"),
+        (stt_commitment == "none" or pipeline == "speech_plus_model",
+         "stt_commitment applies only to pipeline speech_plus_model (Voice Live bills speech by token)"),
+        ((model is not None) == (pipeline == "speech_plus_model"), "give model only with pipeline speech_plus_model"),
+        (fixed_monthly >= 0 and 0 < target_margin < 1, "fixed_monthly 0 or more; target_margin above 0, below 1"),
+        ((customers is None) == (price_per_customer is None), "give customers and price_per_customer together"),
+        (customers is None or (customers > 0 and price_per_customer > 0), "customers and price must be above 0"),
+    ]  # fmt: skip
+    for ok, msg in checks:
+        if not ok:
+            return _error(msg)
+    if err := _bad_overrides(overrides):
+        return _error(err)
+    con = _con(db)
+    prices = _Prices(con, date.fromisoformat(today) if today else date.today(), overrides)
+    minutes = calls_month * avg_call_minutes
+    seconds = avg_call_minutes * 60
+    talk_s = seconds * agent_talk_share
+    tin, tout = turns_per_call * input_tokens_per_turn, turns_per_call * output_tokens_per_turn
+    sku = f"twilio_{country}_{number_type}"
+    lines: list[dict] = []
+
+    def line(component: str, per_call: float | None, detail: str, monthly: float | None = None) -> None:
+        if monthly is None and per_call is not None:
+            monthly = per_call * calls_month
+        lines.append({"component": component, "per_call": None if per_call is None else round(per_call, 4),
+                      "monthly_cost": None if monthly is None else round(monthly, 2), "detail": detail})  # fmt: skip
+
+    def times(*vals):
+        return None if any(v is None for v in vals) else math.prod(vals)
+
+    inbound, stream = prices.get(f"phone/{sku}/inbound"), prices.get("phone/twilio/media_streams")
+    line("phone minutes (inbound)", times(inbound, avg_call_minutes), f"{sku}, {avg_call_minutes:g} min a call")
+    line("audio streaming (Media Streams)", times(stream, avg_call_minutes), "caller audio to the voice service")
+    rental = times(prices.get(f"phone/{sku}/number"), phone_numbers)
+    line("phone number rental", None if rental is None else rental / calls_month, f"{phone_numbers} number(s)", rental)
+    model_note, stt_detail = None, None
+    if pipeline.startswith("voice_live"):
+        tier = pipeline.removeprefix("voice_live_")
+        g = {k: prices.get(f"voice_live/{tier}/{k}") for k in
+             ("speech_audio_input", "speech_audio_output", "text_input", "text_cached", "text_output")}  # fmt: skip
+        a_in, a_out = seconds * AUDIO_IN_PER_S, talk_s * AUDIO_OUT_PER_S
+        line(
+            "speech-to-text (audio in)",
+            times(g["speech_audio_input"], a_in / 1e6),
+            f"{a_in:,.0f} audio tokens a call (~{AUDIO_IN_PER_S}/s for the whole call)",
+        )
+        line(
+            "text-to-speech (audio out)",
+            times(g["speech_audio_output"], a_out / 1e6),
+            f"{a_out:,.0f} audio tokens a call (~{AUDIO_OUT_PER_S}/s while the agent talks)",
+        )
+        txt = None
+        if None not in (g["text_input"], g["text_cached"], g["text_output"]):
+            txt = (tin * (1 - cached_share) * g["text_input"] + tin * cached_share * g["text_cached"]
+                   + tout * g["text_output"]) / 1e6  # fmt: skip
+        line(
+            "model tokens (text)",
+            txt,
+            f"Voice Live {tier} tier: {tin:,} input ({cached_share:.0%} cached) + {tout:,} output tokens a call",
+        )
+        tokens_per_min = (a_in + a_out + tin + tout) / avg_call_minutes
+    else:
+        catalog = _catalog(con)
+        if model not in catalog:
+            return _error(f"model {model} is not in the model catalog")
+        m = catalog[model]
+        if m["retirement_date"]:
+            model_note = f"{model} retires {m['retirement_date']}"
+        hours = minutes / 60
+        payg_rate = prices.get("speech/s1/speech_to_text")
+        payg = times(payg_rate, hours)
+        stt_monthly, stt_detail = payg, f"{hours:,.0f} audio-hours a month, pay-as-you-go"
+        if (included := STT_COMMITMENTS[stt_commitment]) is not None:
+            fee = prices.get(f"speech/commit_{stt_commitment}/monthly")
+            over = prices.get(f"speech/commit_{stt_commitment}/overage")
+            stt_monthly = None if None in (fee, over) else fee + max(0.0, hours - included) * over
+            stt_detail = f"{hours:,.0f} audio-hours a month on the {included:,}-hour commitment"
+            if stt_monthly is not None and payg is not None and stt_monthly > payg:
+                stt_detail += f" (costs {stt_monthly - payg:,.2f} more than pay-as-you-go at this volume)"
+        line("speech-to-text", None if stt_monthly is None else stt_monthly / calls_month, stt_detail, stt_monthly)
+        chars = talk_s * chars_per_second
+        line(
+            "text-to-speech",
+            times(prices.get("speech/s1/neural_tts"), chars / 1e6),
+            f"{chars:,.0f} characters a call (neural voice)",
+        )
+        line(
+            "model tokens (text)",
+            _token_month(m, tin, tout, cached_share),
+            f"{model}: {tin:,} input ({cached_share:.0%} cached) + {tout:,} output tokens a call",
+        )
+        tokens_per_min = None
+    if fixed_monthly:
+        line("fixed costs (compute, queues, other)", fixed_monthly / calls_month, "supplied", fixed_monthly)
+    known = [x for x in lines if x["monthly_cost"] is not None]
+    total = sum(x["monthly_cost"] for x in known)
+    audio_phone = sum(x["monthly_cost"] for x in known if not x["component"].startswith(("model", "fixed")))
+    data = {
+        "currency": _currency(con),
+        "pipeline": pipeline,
+        "calls_month": calls_month,
+        "minutes_month": round(minutes),
+        "lines": lines,
+        "total_monthly": round(total, 2),
+        "total_complete": len(known) == len(lines),
+        "cost_per_call": round(total / calls_month, 4),
+        "cost_per_minute": round(total / minutes, 4),
+        "largest_component": max(known, key=lambda x: x["monthly_cost"])["component"] if known else None,
+        "audio_and_phone_share": round(audio_phone / total, 3) if total else None,
+    }
+    if tokens_per_min is not None:
+        data["voice_live_quota"] = {
+            "tokens_per_minute_per_call": round(tokens_per_min),
+            "default_limit_per_resource": VOICE_LIVE_DEFAULT_TPM,
+            "concurrent_calls_per_resource_at_default": math.floor(VOICE_LIVE_DEFAULT_TPM / tokens_per_min),
+            "note": "use traffic_profile for peak concurrent calls; above this, ask for more quota or add resources",
+        }
+    if customers:
+        revenue = customers * price_per_customer
+        fixed_part = sum(x["monthly_cost"] for x in known if x["component"].startswith(("phone number", "fixed")))
+        per_call_var = (total - fixed_part) / calls_month
+        budget = revenue * (1 - target_margin)
+        margin = (revenue - total) / revenue
+        data["unit_economics"] = {
+            "revenue_monthly": round(revenue, 2),
+            "gross_margin": round(margin, 4),
+            "target_margin": target_margin,
+            "meets_target": margin >= target_margin,
+            "max_monthly_cost_for_target": round(budget, 2),
+            "price_per_customer_for_target": round(total / customers / (1 - target_margin), 2),
+            "calls_per_customer_now": round(calls_month / customers, 1),
+            "included_calls_per_customer_at_price": (
+                max(0, math.floor((budget - fixed_part) / customers / per_call_var)) if per_call_var else None
+            ),
+            "overage_price_per_call_for_target": round(per_call_var / (1 - target_margin), 4),
+            "basis": "gross margin = (revenue - these costs) / revenue; payment fees, support and taxes not included",
+        }
+    notes = []
+    if country != "us":
+        notes.append("speech and Voice Live prices are US list prices; check the price for your Azure region")
+    if model_note:
+        notes.append(model_note)
+    data["assumptions"] = (
+        f"agent talks {agent_talk_share:.0%} of each call at {chars_per_second:g} characters a second; "
+        f"{turns_per_call} turns of {input_tokens_per_turn:,} input and {output_tokens_per_turn:,} output tokens; "
+        "speech-to-text is billed for the whole call; Azure Communication Services can't take new phone-number "
+        "customers (since 2026-10-23), so phone prices are a carrier's (Twilio); free grants not included"
+    )
+    return prices.finish(_envelope(con, None, None, data, note="; ".join(notes) or None))
+
+
 def agent_loop_cost(
     requests_month: float,
     turns: int,
@@ -1557,4 +1759,5 @@ TOOLS = [
     rag_cost,
     agent_loop_cost,
     traffic_profile,
+    voice_call_cost,
 ]

@@ -1416,6 +1416,91 @@
    "tools": [
     "traffic_profile"
    ]
+  },
+  {
+   "id": "voice-01",
+   "category": "voice",
+   "question": "An AI phone receptionist for 250 small trade businesses takes 60,000 inbound calls a month, 3.5 minutes each, on US local numbers (one per business). It uses speech-to-text, a model with tool calls, and text-to-speech. The add-on is $99 a month per business. What does a call cost, what gross margin does that give, and is 70% achievable at $99?",
+   "figures": [
+    {
+     "value": 0.1444,
+     "from": {
+      "tool": "voice_call_cost",
+      "args": {
+       "calls_month": 60000,
+       "avg_call_minutes": 3.5,
+       "phone_numbers": 250,
+       "customers": 250,
+       "price_per_customer": 99
+      },
+      "path": [
+       "data",
+       "cost_per_call"
+      ]
+     },
+     "tol_pct": 0.5
+    },
+    {
+     "value": 0.65,
+     "from": {
+      "tool": "voice_call_cost",
+      "args": {
+       "calls_month": 60000,
+       "avg_call_minutes": 3.5,
+       "phone_numbers": 250,
+       "customers": 250,
+       "price_per_customer": 99
+      },
+      "path": [
+       "data",
+       "unit_economics",
+       "gross_margin"
+      ]
+     },
+     "tol_pct": 0.5
+    },
+    {
+     "value": 115.49,
+     "from": {
+      "tool": "voice_call_cost",
+      "args": {
+       "calls_month": 60000,
+       "avg_call_minutes": 3.5,
+       "phone_numbers": 250,
+       "customers": 250,
+       "price_per_customer": 99
+      },
+      "path": [
+       "data",
+       "unit_economics",
+       "price_per_customer_for_target"
+      ]
+     },
+     "tol_pct": 0.5
+    }
+   ],
+   "mentions": [
+    [
+     "phone",
+     "telephony",
+     "minutes"
+    ],
+    [
+     "speech",
+     "text-to-speech",
+     "speech-to-text"
+    ],
+    [
+     "below 70",
+     "short of 70",
+     "under 70",
+     "misses",
+     "pricing mismatch"
+    ]
+   ],
+   "tools": [
+    "voice_call_cost"
+   ]
   }
  ]
 }
