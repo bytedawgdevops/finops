@@ -1331,6 +1331,91 @@
    "tools": [
     "ptu_vs_paygo"
    ]
+  },
+  {
+   "id": "res-03",
+   "category": "residency",
+   "question": "A hospital assistant gets 180,000 queries a month, 70% in business hours (08:00-18:00, 22 working days), with a 5x surge in flu season. Each query is 1,800 input and 450 output tokens on gpt-5.6-sol, Regional in Australia East. What peak requests per minute, surge quota and surge-week cost should we plan for?",
+   "figures": [
+    {
+     "value": 19.1,
+     "from": {
+      "tool": "traffic_profile",
+      "args": {
+       "queries_month": 180000,
+       "surge_multiplier": 5,
+       "input_tokens_per_request": 1800,
+       "output_tokens_per_request": 450,
+       "model": "gpt-5.6-sol",
+       "deployment": "regional",
+       "region": "australiaeast"
+      },
+      "path": [
+       "data",
+       "peak_rpm",
+       "2x"
+      ]
+     },
+     "tol_pct": 0.5
+    },
+    {
+     "value": 95.5,
+     "from": {
+      "tool": "traffic_profile",
+      "args": {
+       "queries_month": 180000,
+       "surge_multiplier": 5,
+       "input_tokens_per_request": 1800,
+       "output_tokens_per_request": 450,
+       "model": "gpt-5.6-sol",
+       "deployment": "regional",
+       "region": "australiaeast"
+      },
+      "path": [
+       "data",
+       "surge_peak_rpm",
+       "2x"
+      ]
+     },
+     "tol_pct": 0.5
+    },
+    {
+     "value": 3402.0,
+     "from": {
+      "tool": "traffic_profile",
+      "args": {
+       "queries_month": 180000,
+       "surge_multiplier": 5,
+       "input_tokens_per_request": 1800,
+       "output_tokens_per_request": 450,
+       "model": "gpt-5.6-sol",
+       "deployment": "regional",
+       "region": "australiaeast"
+      },
+      "path": [
+       "data",
+       "costs",
+       "extra_per_surge_week",
+       "30_day_month"
+      ]
+     },
+     "tol_pct": 0.5
+    }
+   ],
+   "mentions": [
+    [
+     "peak factor",
+     "busiest minute"
+    ],
+    [
+     "30-day",
+     "4.33",
+     "weeks"
+    ]
+   ],
+   "tools": [
+    "traffic_profile"
+   ]
   }
  ]
 }

@@ -58,6 +58,6 @@ def test_mcp_server_lists_and_calls_tools():
             return names, res
 
     names, res = asyncio.run(run())
-    assert len(names) == 15 and {"get_spend", "daily_spend"} <= names
+    assert len(names) == 16 and {"get_spend", "daily_spend"} <= names
     assert not res.is_error
     assert json.loads(res.content[0].text)["status"] == "ok"

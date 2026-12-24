@@ -1016,6 +1016,126 @@ def _token_month(m: dict, tin: float, tout: float, cached_share: float) -> float
 PAYGO_TYPE = {"global": "global_standard", "data_zone": "data_zone_standard", "regional": "regional_standard"}
 
 
+def _paygo_rates(con, catalog: dict, model: str, deployment: str, region: str | None) -> tuple[dict | None, str]:
+    """Pay-as-you-go rates for the deployment type, in the region when recorded. (None, why) when missing."""
+    paygo_type = PAYGO_TYPE[deployment]
+    m, basis = catalog[model], "Global Standard catalog price"
+    if region:
+        deps = {d["deployment_type"]: d for d in _deployments(con, model, region)}
+        d = deps.get(paygo_type)
+        if d and _priced(d):
+            m = {**m, "pi": d["pi"], "pc": d["pc"] if d["pc"] is not None else d["pi"], "po": d["po"]}
+            m["pw"] = d["pw"] if d["pw"] is not None else m["pw"]
+            return m, f"{paygo_type} price in {region} ({d['source']}, as of {d['price_as_of']})"
+        if deployment != "global":
+            return None, f"no {paygo_type} price for {model} in {region} in model_deployments.csv"
+    elif deployment != "global":
+        basis += f"; {paygo_type} usually costs more: give region for its own price"
+    return m, basis
+
+
+DAYS_PER_MONTH = 30
+WEEKS_PER_MONTH = 52 / 12  # 4.33
+
+
+def traffic_profile(
+    queries_month: float,
+    business_hours_share: float = 0.7,
+    working_days: int = 22,
+    hours_per_day: float = 10,
+    peak_factors: list[float] | None = None,
+    surge_multiplier: float = 1.0,
+    surge_weeks: float = 0,
+    input_tokens_per_request: float | None = None,
+    output_tokens_per_request: float | None = None,
+    model: str | None = None,
+    deployment: str = "global",
+    region: str | None = None,
+    today: str | None = None,
+    db: Path | None = None,
+) -> dict:
+    """Requests per minute (average, peak, surge) from monthly volume, with the peak factor as a range, the
+    tokens-per-minute quota a surge needs, and (with a model) normal, surge-week and surge-month costs with
+    the weeks-in-a-month basis stated. Use its peak requests per minute for ptu_vs_paygo."""
+    factors = sorted(peak_factors or [1.5, 2.0, 3.0])
+    checks = [
+        (queries_month > 0, "queries_month must be above zero"),
+        (0 < business_hours_share <= 1, "business_hours_share must be above 0 and at most 1"),
+        (1 <= working_days <= 31, "working_days must be 1-31"),
+        (0 < hours_per_day <= 24, "hours_per_day must be above 0 and at most 24"),
+        (0 < len(factors) <= 5 and all(1 <= f <= 20 for f in factors), "peak_factors must be 1-5 values, each 1-20"),
+        (1 <= surge_multiplier <= 50, "surge_multiplier must be 1-50"),
+        (0 <= surge_weeks <= DAYS_PER_MONTH / 7, "surge_weeks must be 0 to 4.3"),
+        (deployment in PAYGO_TYPE, f"deployment must be one of {sorted(PAYGO_TYPE)}"),
+    ]
+    sizes = (input_tokens_per_request, output_tokens_per_request)
+    if any(v is not None for v in sizes) or model:
+        checks.append((all(v is not None and v >= 0 for v in sizes), "give input and output tokens per request"))
+    for ok, msg in checks:
+        if not ok:
+            return _error(msg)
+    con = _con(db)
+    minutes = working_days * hours_per_day * 60
+    avg = queries_month * business_hours_share / minutes
+    label = lambda f: f"{f:g}x"  # noqa: E731
+    peak = {label(f): round(avg * f, 1) for f in factors}
+    surge = {label(f): round(avg * f * surge_multiplier, 1) for f in factors}
+    data = {
+        "currency": _currency(con),
+        "business_hours_queries": round(queries_month * business_hours_share),
+        "business_minutes_month": round(minutes),
+        "avg_rpm_business_hours": round(avg, 2),
+        "peak_rpm": peak,
+        "surge_peak_rpm": surge,
+        "method": f"avg = queries x {business_hours_share:g} business-hours share / ({working_days} days x "
+        f"{hours_per_day:g} h x 60 min); peak = avg x peak factor (busiest minute vs the business-hours average); "
+        f"surge = peak x {surge_multiplier:g}",
+    }
+    if input_tokens_per_request is not None:
+        top = max(factors) * surge_multiplier * avg
+        data["quota_tpm_at_highest_surge"] = {
+            "input": round(top * input_tokens_per_request),
+            "output": round(top * output_tokens_per_request),
+            "peak_factor": label(max(factors)),
+        }
+        data["tokens_month"] = {
+            "input": round(queries_month * input_tokens_per_request),
+            "output": round(queries_month * output_tokens_per_request),
+        }
+    status, note = "ok", None
+    if model:
+        catalog = _catalog(con)
+        if model not in catalog:
+            return _error(f"model {model} is not in the model catalog")
+        m, basis = _paygo_rates(con, catalog, model, deployment, region.lower() if region else None)
+        if m is None:
+            status, note = "partial", basis
+            data["costs"] = None
+        else:
+            tin = queries_month * input_tokens_per_request
+            tout = queries_month * output_tokens_per_request
+            monthly = _cost(m, tin, 0, 0, tout)
+            extra = surge_multiplier - 1
+            week_30, week_433 = monthly / (DAYS_PER_MONTH / 7), monthly / WEEKS_PER_MONTH
+            data["costs"] = {
+                "model": model,
+                "deployment": deployment,
+                "price_basis": basis,
+                "normal_month": round(monthly, 2),
+                "whole_month_at_surge": round(monthly * surge_multiplier, 2),
+                "extra_per_surge_week": {
+                    "30_day_month": round(week_30 * extra, 2),
+                    "4.33_weeks_a_month": round(week_433 * extra, 2),
+                },
+                "month_with_surge_weeks": round(monthly + week_30 * extra * surge_weeks, 2),
+                "surge_weeks": surge_weeks,
+                "basis": "a surge week adds (surge multiplier - 1) x one normal week; a normal week is the month "
+                "x 7/30 (30-day month) or the month / 4.33 (52 weeks / 12); whole month at surge = month x "
+                "multiplier; no prompt caching",
+            }
+    return _envelope(con, None, None, data, status=status, note=note)
+
+
 def ptu_vs_paygo(
     application: str | None = None,
     input_tokens_month: float | None = None,
@@ -1074,20 +1194,7 @@ def ptu_vs_paygo(
         tin, tc, tw, tout = input_tokens_month, input_tokens_month * cached_share, 0.0, output_tokens_month
         basis = "the token volumes given"
 
-    # Pay-as-you-go at the same deployment type, in the region when its price is recorded.
-    paygo_type = PAYGO_TYPE[deployment]
-    m, paygo_basis = catalog[model], "Global Standard catalog price"
-    if region:
-        deps = {d["deployment_type"]: d for d in _deployments(con, model, region)}
-        d = deps.get(paygo_type)
-        if d and _priced(d):
-            m = {**m, "pi": d["pi"], "pc": d["pc"] if d["pc"] is not None else d["pi"], "po": d["po"]}
-            m["pw"] = d["pw"] if d["pw"] is not None else m["pw"]
-            paygo_basis = f"{paygo_type} price in {region} ({d['source']}, as of {d['price_as_of']})"
-        elif deployment != "global":
-            m, paygo_basis = None, f"no {paygo_type} price for {model} in {region} in model_deployments.csv"
-    elif deployment != "global":
-        paygo_basis += f"; {paygo_type} usually costs more: give region for its own price"
+    m, paygo_basis = _paygo_rates(con, catalog, model, deployment, region)
     paygo = _cost(m, tin, tc, tw, tout) if m else None
 
     # PTU size: given, sized from peak load, or the smallest allowed deployment.
@@ -1449,4 +1556,5 @@ TOOLS = [
     ptu_vs_paygo,
     rag_cost,
     agent_loop_cost,
+    traffic_profile,
 ]

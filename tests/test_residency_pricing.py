@@ -246,3 +246,51 @@ def test_pipeline_falls_back_to_shipped_reference_data(tmp_path, monkeypatch):
     assert con.execute("SELECT input_tpm_per_ptu FROM dim_ptu_specs WHERE model = 'gpt-5.6-sol'").fetchone() == (1200,)
     assert con.execute("SELECT COUNT(*) FROM dim_model_deployments").fetchone()[0] > 10
     con.close()
+
+
+# --- traffic_profile: requests per minute and surge costs from monthly volume -------------------------
+TRAFFIC = {"queries_month": 180_000, "surge_multiplier": 5, **PEAK, "model": "gpt-5.6-sol", "deployment": "regional",
+           "region": "australiaeast"}  # fmt: skip
+
+
+def test_traffic_profile_matches_the_hospital_review():
+    d = t.traffic_profile(**TRAFFIC, surge_weeks=2)["data"]
+    assert d["business_hours_queries"] == 126_000 and d["business_minutes_month"] == 13_200
+    assert d["avg_rpm_business_hours"] == 9.55  # not 13.64: only 70% of queries fall in business hours
+    assert d["peak_rpm"] == {"1.5x": 14.3, "2x": 19.1, "3x": 28.6}
+    assert d["surge_peak_rpm"]["2x"] == 95.5 and d["surge_peak_rpm"]["3x"] == 143.2
+    assert d["quota_tpm_at_highest_surge"] == {"input": 257_727, "output": 64_432, "peak_factor": "3x"}
+    c = d["costs"]
+    assert c["normal_month"] == 3645.0 and c["whole_month_at_surge"] == 18225.0
+    assert c["extra_per_surge_week"] == {"30_day_month": 3402.0, "4.33_weeks_a_month": 3364.62}
+    assert c["month_with_surge_weeks"] == 3645.0 + 2 * 3402.0
+    assert "regional_standard price in australiaeast" in c["price_basis"]
+
+
+def test_traffic_profile_feeds_ptu_sizing():
+    peak = t.traffic_profile(**TRAFFIC)["data"]["surge_peak_rpm"]["2x"]
+    d = t.ptu_vs_paygo(**HOSPITAL, deployment="regional", peak_rpm=peak, **PEAK)["data"]
+    assert d["ptus"] == 360
+
+
+def test_traffic_profile_volume_only_and_missing_price():
+    d = t.traffic_profile(180_000, peak_factors=[2])["data"]
+    assert d["peak_rpm"] == {"2x": 19.1} and "costs" not in d and "quota_tpm_at_highest_surge" not in d
+    r = t.traffic_profile(**{**TRAFFIC, "model": "gpt-6.2-sol"})
+    assert r["status"] == "partial" and r["data"]["costs"] is None and "no regional_standard price" in r["note"]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [{"queries_month": 0}, {"business_hours_share": 1.5}, {"working_days": 40}, {"hours_per_day": 0},
+     {"peak_factors": [0.5]}, {"surge_multiplier": 0.5}, {"surge_weeks": 6}, {"deployment": "moon"},
+     {"input_tokens_per_request": None}, {"model": "made-up"}],
+)  # fmt: skip
+def test_traffic_profile_input_checks(bad):
+    assert t.traffic_profile(**{**TRAFFIC, **bad})["status"] == "error"
+
+
+def test_traffic_profile_over_mcp():
+    d = mcp_server.traffic_profile(180_000, surge_multiplier=5, **PEAK, model="gpt-5.6-sol", deployment="regional",
+                                   region="australiaeast")  # fmt: skip
+    assert d["data"]["costs"]["normal_month"] == 3645.0
