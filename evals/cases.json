@@ -1501,6 +1501,66 @@
    "tools": [
     "voice_call_cost"
    ]
+  },
+  {
+   "id": "voice-02",
+   "category": "voice",
+   "question": "The same AI phone receptionist runs for 250 Australian trade businesses: 60,000 inbound calls a month, 3.5 minutes each, on Australian local numbers (one per business), using Azure Voice Live. At $99 a month per business, what does a call cost, what gross margin does that give, and does any call data leave Australia?",
+   "figures": [
+    {
+     "value": 0.1573,
+     "from": {
+      "tool": "voice_call_cost",
+      "args": {
+       "calls_month": 60000,
+       "avg_call_minutes": 3.5,
+       "phone_numbers": 250,
+       "customers": 250,
+       "price_per_customer": 99,
+       "country": "au"
+      },
+      "path": [
+       "data",
+       "cost_per_call"
+      ]
+     },
+     "tol_pct": 0.5
+    },
+    {
+     "value": 0.6186,
+     "from": {
+      "tool": "voice_call_cost",
+      "args": {
+       "calls_month": 60000,
+       "avg_call_minutes": 3.5,
+       "phone_numbers": 250,
+       "customers": 250,
+       "price_per_customer": 99,
+       "country": "au"
+      },
+      "path": [
+       "data",
+       "unit_economics",
+       "gross_margin"
+      ]
+     },
+     "tol_pct": 0.5
+    }
+   ],
+   "mentions": [
+    [
+     "Australia East",
+     "australiaeast"
+    ],
+    [
+     "global",
+     "outside Australia",
+     "leave Australia"
+    ]
+   ],
+   "tools": [
+    "voice_call_cost"
+   ]
   }
  ]
 }

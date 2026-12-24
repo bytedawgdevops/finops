@@ -185,3 +185,9 @@ per minute per call against the default 100,000-token quota. Azure Communication
 new phone-number customers (since 23 October 2026), so phone prices are a carrier's. Example: 60,000 calls of
 3.5 minutes on 250 US local numbers with Voice Live Standard → $0.146 a call and 64.6% margin at $99;
 70% needs $116.66.
+
+Australian runs (`country="au"`) use Australia East prices for Voice Live and Azure Speech (the same list prices
+as US East on 2026-12-24) and Twilio's Australian number prices. In Australia East, Voice Live processes every
+model globally, so transcripts and prompts can leave Australia; the result says so. Example: the same 60,000
+calls on Australian local numbers → $0.159 a call and 61.5% margin at $99 (70% needs $127.02); Australian
+mobile numbers give 56.2% and toll-free 10.4%.
