@@ -1561,6 +1561,86 @@
    "tools": [
     "voice_call_cost"
    ]
+  },
+  {
+   "id": "apparel-01",
+   "category": "residency",
+   "question": "An Australian apparel retailer hosts in Australia East and follows the Australian Privacy Principles. Its shopping concierge handles 1.8M turns a month: each carries a fixed 2,400-token system prompt and tool schema, 120 user tokens and 280 output tokens; 112,500 sessions upload one 1080x1080 photo for 'find similar' via Azure Vision embeddings, and 37,500 SKUs re-embed weekly into AI Search S1 (2 replicas). Using gpt-4.1-mini kept in Australia with 90% of the fixed prompt cached, what is the monthly cost in AUD ex and inc GST against a $22,000 ex-GST cap, can answers finish within 1.8 s, and what is the main risk?",
+   "figures": [
+    {
+     "value": 3437.61,
+     "from": {
+      "tool": "rag_cost",
+      "args": {
+       "input_tokens_month": 4536000000.0,
+       "output_tokens_month": 504000000.0,
+       "model": "gpt-4.1-mini",
+       "cached_share": 0.8571428571428571,
+       "region": "australiaeast",
+       "deployment": "regional",
+       "search_sku": "s1",
+       "search_replicas": 2,
+       "embedding_tokens_month": 264750000,
+       "image_embeddings_month": 275000,
+       "conversations_month": 450000,
+       "output_tokens_per_request": 280,
+       "latency_target_s": 1.8,
+       "to_currency": "AUD",
+       "gst_rate": 0.1
+      },
+      "path": [
+       "data",
+       "converted",
+       "total_ex_tax"
+      ]
+     },
+     "tol_pct": 0.5
+    },
+    {
+     "value": 3781.37,
+     "from": {
+      "tool": "rag_cost",
+      "args": {
+       "input_tokens_month": 4536000000.0,
+       "output_tokens_month": 504000000.0,
+       "model": "gpt-4.1-mini",
+       "cached_share": 0.8571428571428571,
+       "region": "australiaeast",
+       "deployment": "regional",
+       "search_sku": "s1",
+       "search_replicas": 2,
+       "embedding_tokens_month": 264750000,
+       "image_embeddings_month": 275000,
+       "conversations_month": 450000,
+       "output_tokens_per_request": 280,
+       "latency_target_s": 1.8,
+       "to_currency": "AUD",
+       "gst_rate": 0.1
+      },
+      "path": [
+       "data",
+       "converted",
+       "total_inc_tax"
+      ]
+     },
+     "tol_pct": 0.5
+    }
+   ],
+   "mentions": [
+    [
+     "2027-04-14",
+     "April 2027",
+     "retires"
+    ],
+    [
+     "time to first token",
+     "stream",
+     "3.1"
+    ]
+   ],
+   "tools": [
+    "rag_cost"
+   ]
   }
  ]
 }

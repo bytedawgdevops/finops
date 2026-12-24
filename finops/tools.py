@@ -361,6 +361,84 @@ def forecast(
 # Proposed settings: change them to match your organisation's policy.
 PRICE_MAX_AGE_DAYS = 30  # catalog prices older than this make results "stale"
 RETIRE_WINDOW_DAYS = 90  # never recommend a model retiring within this many days
+RETIRE_WARN_DAYS = 180  # warn (don't exclude) when a model retires within this many days
+
+# Image input: billable tokens = 32px patches x the model's multiplier (OpenAI vision guide, checked
+# 2026-12-24). Budget: (max patches, max side in px) the image is scaled into first; None = not recorded.
+IMAGE_PATCH = {
+    "gpt-6-astra": (1.2, (2500, 65535)), "gpt-5.6-sol": (1.2, (2500, 2048)), "gpt-5.6-terra": (1.2, (2500, 2048)),
+    "gpt-5.6-luna": (1.2, (2500, 2048)), "gpt-5.5": (1.2, (2500, 2048)), "gpt-5.4": (1.2, (2500, 2048)),
+    "gpt-5.4-mini": (1.2, (2500, 2048)), "gpt-5.4-nano": (1.2, (2500, 2048)), "gpt-5.2": (1.2, (6144, 2048)),
+    "gpt-5-mini": (1.2, None), "gpt-5-nano": (1.5, None), "gpt-4.1-mini": (1.62, (6144, 2048)),
+    "gpt-4.1-nano": (2.46, None), "o4-mini": (1.72, None),
+}  # fmt: skip
+IMAGE_MAX_PATCHES = 30_000  # requests above this are rejected
+
+
+def image_tokens(model: str, width: int, height: int) -> tuple[int | None, str]:
+    """Billable input tokens for one image at high detail, with how they were counted."""
+    if model not in IMAGE_PATCH:
+        return None, f"image token rule not recorded for {model}"
+    mult, budget = IMAGE_PATCH[model]
+    w, h = float(width), float(height)
+    note = ""
+    if budget:
+        max_patches, max_side = budget
+        if max(w, h) > max_side:
+            k = max_side / max(w, h)
+            w, h = w * k, h * k
+        if math.ceil(w / 32) * math.ceil(h / 32) > max_patches:
+            k = math.sqrt(max_patches * 32 * 32 / (w * h))
+            while math.ceil(w * k / 32) * math.ceil(h * k / 32) > max_patches:
+                k *= 0.99
+            w, h = w * k, h * k
+        if (w, h) != (float(width), float(height)):
+            note = f", scaled to {w:.0f}x{h:.0f}"
+    else:
+        note = ", patch budget not recorded (counted at full size)"
+    patches = math.ceil(w / 32) * math.ceil(h / 32)
+    if patches > IMAGE_MAX_PATCHES:
+        return None, f"{patches} patches exceeds the {IMAGE_MAX_PATCHES:,} limit: the API rejects it"
+    return math.ceil(patches * mult), f"{patches} patches x {mult}{note}"
+
+
+def _retire_warning(model: str, m: dict, today: date) -> str | None:
+    if m.get("retirement_date") and (left := (m["retirement_date"] - today).days) <= RETIRE_WARN_DAYS:
+        return f"{model} retires {m['retirement_date']} ({left} days): plan the migration and price its successor"
+    return None
+
+
+def _convert(
+    out: dict, total_key: str, prices, to_currency: str | None, fx_rate: float | None, gst_rate: float
+) -> dict:
+    """Adds the total in another currency, ex and inc GST/VAT. The rate is the one given, else the stored rate."""
+    if not to_currency and not gst_rate:
+        return out
+    data = out["data"]
+    have = (data.get("currency") or "").upper()
+    want = (to_currency or have).upper()
+    rate, basis = 1.0, "no conversion"
+    if want != have:
+        if fx_rate is not None:
+            rate, basis = fx_rate, "rate supplied with the question"
+        elif prices is not None and (stored := prices.get(f"fx/{have.lower()}/{want.lower()}")) is not None:
+            rate, basis = stored, "stored rate (see prices_used)"
+        else:
+            return {
+                **out,
+                "status": "partial",
+                "note": "; ".join(x for x in [out.get("note"), f"no {have}->{want} rate: pass fx_rate"] if x),
+            }
+    total = data.get(total_key) or 0.0
+    ex = total * rate
+    data["converted"] = {
+        "currency": want, "fx_rate": rate, "fx_basis": basis, "total_ex_tax": round(ex, 2),
+        "tax_rate": gst_rate, "tax": round(ex * gst_rate, 2), "total_inc_tax": round(ex * (1 + gst_rate), 2),
+        "note": "compare a budget cap with the total on the same tax basis (ex or inc) and in the same currency",
+    }  # fmt: skip
+    return out
+
+
 CACHE_WRITE_SHARE = 0.03  # share of input written to the cache when a what-if turns caching on
 P90_Z = 1.2816  # one-sided 90% normal quantile; assumes independent days
 BUDGET_SCOPES = {"total", "team", "application"}
@@ -452,6 +530,31 @@ def _exclusions(m: dict, req, region, today: date) -> list[str]:
         if needs_tools and m["tools_api"] == "responses_only" and api != "responses":
             reasons.append("tool calling needs the Responses API; this app uses Chat Completions")
     return reasons
+
+
+def _retirement_warnings(models: list[str], catalog: dict, candidates: list[dict], today: date) -> list[dict]:
+    """Models retiring within RETIRE_WARN_DAYS, with the cheapest passing candidate that outlives the window."""
+    out = []
+    for name in dict.fromkeys(models):
+        m = catalog.get(name)
+        if not m or not (warn := _retire_warning(name, m, today)):
+            continue
+        lasting = [
+            c for c in candidates
+            if c["meets_quality_bar"] and c["model"] != name
+            and not (catalog[c["model"]]["retirement_date"]
+                     and (catalog[c["model"]]["retirement_date"] - today).days <= RETIRE_WARN_DAYS)
+        ]  # fmt: skip
+        nxt = lasting[0] if lasting else None
+        out.append({
+            "model": name, "retires": str(m["retirement_date"]), "days_left": (m["retirement_date"] - today).days,
+            "warning": warn,
+            "replacement": {"model": nxt["model"], "deployment": nxt["deployment"], "monthly_cost": nxt["monthly_cost"]}
+            if nxt else None,
+            "replacement_note": None if nxt else "no passing candidate inside the boundary outlives the window; "
+            "price provisioned throughput or another deployment type before the retirement date",
+        })  # fmt: skip
+    return out
 
 
 def recommend_model(
@@ -621,6 +724,9 @@ def recommend_model(
         "next_step": next_step,
         "provisioned_options_in_boundary": provisioned,
         "boundary_note": _boundary_note(con, boundary, home),
+        "retirement_warnings": _retirement_warnings(
+            [x for x in [model, best["model"] if best else None] if x], catalog, candidates, today_d
+        ),
         "assumptions": "same token mix and cached share as the window, scaled to 30 days; list prices of the "
         "deployment type shown on each candidate (catalog prices are Global Standard)",
     }
@@ -1331,9 +1437,23 @@ def rag_cost(
     today: str | None = None,
     overrides: dict | None = None,
     db: Path | None = None,
+    region: str | None = None,
+    deployment: str = "global",
+    images_month: int = 0,
+    image_width: int = 1024,
+    image_height: int = 1024,
+    image_embeddings_month: int = 0,
+    vision_text_queries_month: int = 0,
+    output_tokens_per_request: float | None = None,
+    latency_target_s: float | None = None,
+    to_currency: str | None = None,
+    fx_rate: float | None = None,
+    gst_rate: float = 0.0,
 ) -> dict:
-    """Full monthly cost of a RAG application: model tokens, embeddings, search, semantic-cache hosting and
-    logs, with cost per conversation and whether the semantic cache pays for itself."""
+    """Full monthly cost of a RAG application: model tokens (at the deployment type's price in region),
+    image input tokens, text and image embeddings, search, semantic-cache hosting and logs, with cost per
+    conversation, whether the semantic cache pays for itself, a generation-time check against a latency
+    target, and the total in another currency with GST."""
     if search_sku not in SEARCH_SKUS or log_plan not in LOG_PLANS:
         return _error(f"search_sku must be one of {sorted(SEARCH_SKUS)}, log_plan one of {sorted(LOG_PLANS)}")
     if not 0 <= cached_share <= 0.95 or not 0 <= semantic_cache_hit_rate < 1 or not 0 <= long_context_share <= 1:
@@ -1343,12 +1463,33 @@ def rag_cost(
         return _error("volumes must be non-negative; search replicas and partitions at least 1")
     if err := _bad_overrides(overrides):
         return _error(err)
+    extra = [
+        (deployment in PAYGO_TYPE, f"deployment must be one of {sorted(PAYGO_TYPE)}"),
+        (min(images_month, image_embeddings_month, vision_text_queries_month) >= 0, "image counts must be 0 or more"),
+        (16 <= image_width <= 65535 and 16 <= image_height <= 65535, "image width and height must be 16-65535 px"),
+        (latency_target_s is None or (latency_target_s > 0 and output_tokens_per_request),
+         "latency_target_s needs output_tokens_per_request, and must be above 0"),
+        (fx_rate is None or fx_rate > 0, "fx_rate must be above 0"),
+        (0 <= gst_rate < 1, "gst_rate must be 0 to below 1 (0.10 for Australian GST)"),
+    ]  # fmt: skip
+    for ok, msg in extra:
+        if not ok:
+            return _error(msg)
     con = _con(db)
     catalog = _catalog(con)
     if model not in catalog:
         return _error(f"model {model} is not in the model catalog")
-    prices = _Prices(con, date.fromisoformat(today) if today else date.today(), overrides)
-    m, hit, ls = catalog[model], semantic_cache_hit_rate, long_context_share
+    region = region.lower() if region else None
+    today_d = date.fromisoformat(today) if today else date.today()
+    prices = _Prices(con, today_d, overrides, region)
+    rates, rate_basis = (
+        _paygo_rates(con, catalog, model, deployment, region)
+        if region or deployment != "global"
+        else (catalog[model], "Global Standard catalog price")
+    )
+    if rates is None:
+        return _error(rate_basis)
+    m, hit, ls = rates, semantic_cache_hit_rate, long_context_share
     missing_inputs = []
     long_ok = not ls or all(m[k] is not None for k in ("pli", "plc", "plo"))
     if not long_ok:
@@ -1361,8 +1502,33 @@ def rag_cost(
 
     without_cache = tokens(input_tokens_month, output_tokens_month)
     model_cost = tokens(input_tokens_month * (1 - hit), output_tokens_month * (1 - hit))
-    detail = f"{model}" + (f", {ls:.0%} of tokens in long-context requests" if ls else "")
+    detail = f"{model}, {rate_basis}" + (f", {ls:.0%} of tokens in long-context requests" if ls else "")
     lines = [{"component": "model tokens", "monthly_cost": round(model_cost, 2) if long_ok else None, "detail": detail}]
+    if images_month:
+        per_image, how = image_tokens(model, image_width, image_height)
+        if per_image is None:
+            missing_inputs.append(how)
+        lines.append(
+            {
+                "component": "image input tokens",
+                "monthly_cost": round(images_month * per_image * m["pi"] / 1e6, 2) if per_image else None,
+                "detail": f"{images_month:,} images of {image_width}x{image_height}"
+                + (f" = {per_image:,} tokens each ({how}); not cached" if per_image else f": {how}"),
+            }
+        )
+    if image_embeddings_month or vision_text_queries_month:
+        vi = prices.get("vision/multimodal/vectorize_image") if image_embeddings_month else 0.0
+        vt = prices.get("vision/multimodal/vectorize_text") if vision_text_queries_month else 0.0
+        known_v = vi is not None and vt is not None
+        lines.append(
+            {
+                "component": "image embeddings (Azure Vision)",
+                "monthly_cost": round((image_embeddings_month * vi + vision_text_queries_month * vt) / 1000, 2)
+                if known_v
+                else None,
+                "detail": f"{image_embeddings_month:,} images + {vision_text_queries_month:,} text queries vectorized",
+            }
+        )
 
     if embedding_tokens_month:
         p = prices.get("embeddings/text-embedding-3-small/tokens")
@@ -1430,6 +1596,23 @@ def rag_cost(
             "pays_for_itself": (saving >= redis_cost) if redis_cost is not None else None,
             "note": "hosting not included: set redis_nodes" if not redis_nodes else None,
         }
+    latency = None
+    if output_tokens_per_request:
+        spec = _ptu_spec(con, model)
+        tps = re.search(r"(\d+)\s*TPS", spec["latency_target"] or "") if spec else None
+        if tps:
+            gen_s = output_tokens_per_request / int(tps.group(1))
+            latency = {
+                "output_tokens_per_request": output_tokens_per_request,
+                "generation_speed_tps": int(tps.group(1)),
+                "generation_seconds": round(gen_s, 2),
+                "latency_target_s": latency_target_s,
+                "fits_target": (gen_s <= latency_target_s) if latency_target_s else None,
+                "basis": f"Microsoft's provisioned latency target for {model} ({spec['latency_target']}); "
+                "standard deployments have no speed guarantee; time to first token and retrieval not included",
+            }
+        else:
+            latency = {"note": f"no generation-speed figure recorded for {model} (dim_ptu_specs)"}
     data = {
         "currency": _currency(con),
         "lines": lines,
@@ -1438,13 +1621,17 @@ def rag_cost(
         "largest_component": max(known, key=lambda x: x["monthly_cost"])["component"] if known else None,
         "cost_per_conversation": round(total / conversations_month, 4) if conversations_month else None,
         "semantic_cache": cache,
+        "latency_check": latency,
         "missing_inputs": missing_inputs,
         "assumptions": f"{HOURS_PER_MONTH} hours a month; semantic cache hits skip the model call entirely; "
         "prompt-cache writes not modelled (GPT-5.6 and later charge for them, by 30-minute or 12-hour TTL); "
         "Serverless search has a read-write SLA built in and can't be migrated to or from Dedicated; "
         "total covers only the lines with a known cost",
     }
-    return prices.finish(_envelope(con, None, None, data))
+    out = prices.finish(_envelope(con, None, None, data))
+    if warn := _retire_warning(model, catalog[model], today_d):
+        out["note"] = "; ".join(x for x in [out.get("note"), warn] if x)
+    return _convert(out, "total_monthly", prices, to_currency, fx_rate, gst_rate)
 
 
 VOICE_PIPELINES = {"voice_live_standard", "voice_live_lite", "speech_plus_model"}
@@ -1479,6 +1666,9 @@ def voice_call_cost(
     today: str | None = None,
     overrides: dict | None = None,
     db: Path | None = None,
+    to_currency: str | None = None,
+    fx_rate: float | None = None,
+    gst_rate: float = 0.0,
 ) -> dict:
     """Cost per call and per month of an inbound AI phone agent: carrier minutes and number rental (Twilio,
     US or Australia), audio streaming, speech-to-text and text-to-speech, model tokens for turn-taking and tool
@@ -1505,6 +1695,8 @@ def voice_call_cost(
         (fixed_monthly >= 0 and 0 < target_margin < 1, "fixed_monthly 0 or more; target_margin above 0, below 1"),
         ((customers is None) == (price_per_customer is None), "give customers and price_per_customer together"),
         (customers is None or (customers > 0 and price_per_customer > 0), "customers and price must be above 0"),
+        (fx_rate is None or fx_rate > 0, "fx_rate must be above 0"),
+        (0 <= gst_rate < 1, "gst_rate must be 0 to below 1 (0.10 for Australian GST)"),
     ]  # fmt: skip
     for ok, msg in checks:
         if not ok:
@@ -1566,8 +1758,7 @@ def voice_call_cost(
         if model not in catalog:
             return _error(f"model {model} is not in the model catalog")
         m = catalog[model]
-        if m["retirement_date"]:
-            model_note = f"{model} retires {m['retirement_date']}"
+        model_note = _retire_warning(model, m, prices.today)
         hours = minutes / 60
         payg_rate = prices.get("speech/s1/speech_to_text")
         payg = times(payg_rate, hours)
@@ -1652,7 +1843,8 @@ def voice_call_cost(
         "speech-to-text is billed for the whole call; Azure Communication Services can't take new phone-number "
         "customers (since 2026-10-23), so phone prices are a carrier's (Twilio); free grants not included"
     )
-    return prices.finish(_envelope(con, None, None, data, note="; ".join(notes) or None))
+    out = prices.finish(_envelope(con, None, None, data, note="; ".join(notes) or None))
+    return _convert(out, "total_monthly", prices, to_currency, fx_rate, gst_rate)
 
 
 def agent_loop_cost(
@@ -1668,6 +1860,10 @@ def agent_loop_cost(
     cached_share: float = 0.0,
     long_context_threshold: int | None = None,
     db: Path | None = None,
+    today: str | None = None,
+    to_currency: str | None = None,
+    fx_rate: float | None = None,
+    gst_rate: float = 0.0,
 ) -> dict:
     """Cost of a multi-turn agent loop. Each turn re-sends the base prompt plus everything added so far:
     input on turn k = base_tokens + tokens_added_per_turn x k. Reasoning tokens are billed as output.
@@ -1679,6 +1875,8 @@ def agent_loop_cost(
         return _error("volumes and token counts must be non-negative")
     if not 0 <= cached_share <= 0.95:
         return _error("cached_share must be 0-0.95")
+    if (fx_rate is not None and fx_rate <= 0) or not 0 <= gst_rate < 1:
+        return _error("fx_rate must be above 0; gst_rate 0 to below 1")
     models = turn_models or [model] * turns
     reasoning = turn_reasoning_tokens or [reasoning_tokens_per_turn] * turns
     if len(models) != turns or len(reasoning) != turns or min(reasoning) < 0:
@@ -1746,6 +1944,14 @@ def agent_loop_cost(
         )
     if notes:
         out["status"], out["note"] = "partial", "; ".join(notes)
+    today_d = date.fromisoformat(today) if today else date.today()
+    warns = [w for name in dict.fromkeys(models) if (w := _retire_warning(name, catalog[name], today_d))]
+    if warns:
+        out["note"] = "; ".join(x for x in [out.get("note"), *warns] if x)
+    prices = _Prices(con, today_d, None) if to_currency else None
+    out = _convert(out, "monthly_cost", prices, to_currency, fx_rate, gst_rate)
+    if prices is not None and prices.used:
+        out["data"]["prices_used"] = prices.used
     return out
 
 

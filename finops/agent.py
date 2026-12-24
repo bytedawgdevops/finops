@@ -103,7 +103,12 @@ Rules:
   range when one is uncertain. For requests per minute, quotas and surge costs use traffic_profile (never
   work them out yourself), then pass its peak requests per minute to ptu_vs_paygo. For phone or voice agents
   use voice_call_cost: phone minutes, numbers, speech and model tokens per call, and margin against a price
-  (never estimate phone or speech rates yourself); state the country and number type it assumed. A latency
+  (never estimate phone or speech rates yourself); state the country and number type it assumed. When a
+  budget or price is in another currency or includes tax, pass to_currency and gst_rate and compare on the
+  same basis (never compare a USD total with an AUD cap). Pass region and deployment so search and model
+  prices are the region's own; count images with images_month (never price photos as zero); and use
+  output_tokens_per_request with latency_target_s to check whether answers can finish within a latency
+  target. Report every retirement warning with its date and the replacement's cost. A latency
   target (for example p95 time to first token) is unverified until a load test passes; no deployment type
   guarantees time to first token.
 - Batch: when a workload includes work that can wait (document indexing, chunking, summaries, ticket QA,

@@ -191,3 +191,19 @@ as US East on 2026-12-24) and Twilio's Australian number prices. In Australia Ea
 model globally, so transcripts and prompts can leave Australia; the result says so. Example: the same 60,000
 calls on Australian local numbers → $0.159 a call and 61.5% margin at $99 (70% needs $127.02); Australian
 mobile numbers give 56.2% and toll-free 10.4%.
+
+### Australian pricing, tax, images and latency (`rag_cost` and the cost tools)
+
+- `rag_cost` takes `region` and `deployment`: model tokens are priced at that deployment type's own rate in
+  the region, and AI Search at the region's price (Australia East S1 $0.444/hour, Basic $0.133/hour,
+  verified 2026-12-24; the US East search rows are still unverified and say so).
+- `to_currency` and `gst_rate` (on `rag_cost`, `agent_loop_cost` and `voice_call_cost`) return the total
+  ex and inc tax in another currency. AUD uses 1.5068 per USD, implied by Azure's own USD/AUD price rows;
+  pass `fx_rate` to override. Compare a budget cap on the same tax basis.
+- `images_month` with `image_width`/`image_height` prices image input at each model's patch rule
+  (32px patches x multiplier: 1.62 for gpt-4.1-mini, 1.2 for gpt-5.4 and gpt-5.6 models); a 1080x1080
+  photo is 1,873 tokens on gpt-4.1-mini. `image_embeddings_month` prices Azure Vision at $0.10 per 1,000.
+- `output_tokens_per_request` with `latency_target_s` checks generation time against the model's speed
+  figure (280 tokens at 90 tokens/s = 3.1 s, which misses a 1.8 s target).
+- Models retiring within 180 days now carry a warning with the date (excluded within 90 days as before);
+  `recommend_model` names the cheapest passing replacement that outlives the window.

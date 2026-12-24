@@ -176,12 +176,26 @@ def rag_cost(
     conversations_month: int | None = None,
     long_context_share: float = 0.0,
     overrides: dict | None = None,
+    region: str | None = None,
+    deployment: str = "global",
+    images_month: int = 0,
+    image_width: int = 1024,
+    image_height: int = 1024,
+    image_embeddings_month: int = 0,
+    vision_text_queries_month: int = 0,
+    output_tokens_per_request: float | None = None,
+    latency_target_s: float | None = None,
+    to_currency: str | None = None,
+    fx_rate: float | None = None,
+    gst_rate: float = 0.0,
 ) -> dict:
-    """Full monthly cost of a RAG application: model tokens, embeddings, AI Search (none, serverless, basic,
-    s1; Dedicated billed per replica x partition), Redis semantic-cache nodes and Log Analytics (analytics or
-    basic), with cost per conversation and
-    whether the semantic cache pays for itself. long_context_share = share of tokens in long-context requests.
-    Missing prices are listed and left out, never filled in."""
+    """Full monthly cost of a RAG application: model tokens at the deployment type's price (global,
+    data_zone or regional) in region, image input tokens (images_month at image_width x image_height),
+    Azure Vision image embeddings, text embeddings, AI Search (none, serverless, basic, s1; Dedicated billed
+    per replica x partition, priced for region), Redis semantic-cache nodes and Log Analytics, with cost per
+    conversation and whether the semantic cache pays for itself. output_tokens_per_request + latency_target_s
+    checks generation time against the target. to_currency (e.g. AUD) + gst_rate (0.10 in Australia) return
+    the total ex and inc tax. Missing prices are listed and left out, never filled in."""
     return tools.rag_cost(
         input_tokens_month,
         output_tokens_month,
@@ -200,6 +214,18 @@ def rag_cost(
         conversations_month,
         long_context_share,
         overrides=overrides,
+        region=region,
+        deployment=deployment,
+        images_month=images_month,
+        image_width=image_width,
+        image_height=image_height,
+        image_embeddings_month=image_embeddings_month,
+        vision_text_queries_month=vision_text_queries_month,
+        output_tokens_per_request=output_tokens_per_request,
+        latency_target_s=latency_target_s,
+        to_currency=to_currency,
+        fx_rate=fx_rate,
+        gst_rate=gst_rate,
     )
 
 
@@ -216,6 +242,9 @@ def agent_loop_cost(
     turn_reasoning_tokens: list[int] | None = None,
     cached_share: float = 0.0,
     long_context_threshold: int | None = None,
+    to_currency: str | None = None,
+    fx_rate: float | None = None,
+    gst_rate: float = 0.0,
 ) -> dict:
     """Cost per request and per month of a multi-turn agent loop, where every turn re-sends the growing
     history (input on turn k = base_tokens + tokens_added_per_turn x k) and reasoning is billed as output.
@@ -233,6 +262,9 @@ def agent_loop_cost(
         turn_reasoning_tokens,
         cached_share,
         long_context_threshold,
+        to_currency=to_currency,
+        fx_rate=fx_rate,
+        gst_rate=gst_rate,
     )
 
 
@@ -283,6 +315,9 @@ def voice_call_cost(
     price_per_customer: float | None = None,
     target_margin: float = 0.70,
     overrides: dict | None = None,
+    to_currency: str | None = None,
+    fx_rate: float | None = None,
+    gst_rate: float = 0.0,
 ) -> dict:
     """Cost per call and per month of an inbound AI phone agent: carrier minutes and numbers (Twilio, country
     us or au; number_type local, toll_free, or mobile in au), audio streaming, speech-to-text, text-to-speech
@@ -293,6 +328,7 @@ def voice_call_cost(
         calls_month, avg_call_minutes, pipeline, country, number_type, phone_numbers, model, agent_talk_share,
         chars_per_second, turns_per_call, input_tokens_per_turn, output_tokens_per_turn, cached_share,
         stt_commitment, fixed_monthly, customers, price_per_customer, target_margin, overrides=overrides,
+        to_currency=to_currency, fx_rate=fx_rate, gst_rate=gst_rate,
     )  # fmt: skip
 
 
