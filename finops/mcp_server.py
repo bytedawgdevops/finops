@@ -75,6 +75,7 @@ def recommend_model(
     region: str | None = None,
     data_boundary: str | None = None,
     home_region: str | None = None,
+    existing_customer: bool = False,
 ) -> dict:
     """Which model this application should use: the cheapest approved model that meets its needs
     (tools, API, context, region) and passes its quality bar on its own eval set, priced on its real
@@ -82,8 +83,12 @@ def recommend_model(
     requirements) limits candidates to deployment types that keep processing inside it, priced at that
     type's own rates in home_region. Status: recommended, upgrade_for_quality, candidate_needs_eval,
     move_for_residency (current model can't run inside the boundary), no_compliant_model, keep_current
-    or not_applicable (provisioned)."""
-    return tools.recommend_model(application, region=region, data_boundary=data_boundary, home_region=home_region)
+    or not_applicable (provisioned). Deprecated models are excluded as candidates unless existing_customer (this
+    subscription has deployed that model version before); retirement warnings name Microsoft's replacement."""
+    return tools.recommend_model(
+        application, region=region, data_boundary=data_boundary, home_region=home_region,
+        existing_customer=existing_customer,
+    )  # fmt: skip
 
 
 @server.tool(annotations=RO)
@@ -188,6 +193,17 @@ def rag_cost(
     to_currency: str | None = None,
     fx_rate: float | None = None,
     gst_rate: float = 0.0,
+    existing_customer: bool = False,
+    hosting_replicas: int = 0,
+    hosting_vcpu: float = 0.5,
+    hosting_memory_gib: float = 1.0,
+    hosting_active_hours: float = 730,
+    private_endpoints: int = 0,
+    private_link_gb_month: float = 0.0,
+    private_dns_zones: int = 0,
+    parsed_pages_month: int = 0,
+    parse_model: str = "layout",
+    blob_gb: float = 0.0,
 ) -> dict:
     """Full monthly cost of a RAG application: model tokens at the deployment type's price (global,
     data_zone or regional) in region, image input tokens (images_month at image_width x image_height),
@@ -195,7 +211,11 @@ def rag_cost(
     per replica x partition, priced for region), Redis semantic-cache nodes and Log Analytics, with cost per
     conversation and whether the semantic cache pays for itself. output_tokens_per_request + latency_target_s
     checks generation time against the target. to_currency (e.g. AUD) + gst_rate (0.10 in Australia) return
-    the total ex and inc tax. Missing prices are listed and left out, never filled in."""
+    the total ex and inc tax. Infrastructure: hosting_replicas x hosting_vcpu / hosting_memory_gib on Container
+    Apps (hosting_active_hours busy, the rest idle), private_endpoints, private_link_gb_month, private_dns_zones,
+    parsed_pages_month (Document Intelligence layout or read) and blob_gb. Status not_deployable = the model is
+    Deprecated and existing_customer is false (new customers can't deploy it; the note names the replacement).
+    Missing prices are listed and left out, never filled in."""
     return tools.rag_cost(
         input_tokens_month,
         output_tokens_month,
@@ -226,6 +246,17 @@ def rag_cost(
         to_currency=to_currency,
         fx_rate=fx_rate,
         gst_rate=gst_rate,
+        existing_customer=existing_customer,
+        hosting_replicas=hosting_replicas,
+        hosting_vcpu=hosting_vcpu,
+        hosting_memory_gib=hosting_memory_gib,
+        hosting_active_hours=hosting_active_hours,
+        private_endpoints=private_endpoints,
+        private_link_gb_month=private_link_gb_month,
+        private_dns_zones=private_dns_zones,
+        parsed_pages_month=parsed_pages_month,
+        parse_model=parse_model,
+        blob_gb=blob_gb,
     )
 
 

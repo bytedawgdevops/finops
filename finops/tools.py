@@ -408,6 +408,41 @@ def _retire_warning(model: str, m: dict, today: date) -> str | None:
     return None
 
 
+def _lifecycle(con, model: str) -> dict | None:
+    """Lifecycle row (Microsoft's stage, retirement date, replacements) or None when not recorded."""
+    try:
+        row = con.execute(
+            "SELECT version, lifecycle, retirement_date, regional_replacement, global_replacement, source "
+            "FROM dim_model_lifecycle WHERE model = ?",
+            [model],
+        ).fetchone()
+    except duckdb.Error:  # older stores without the table
+        return None
+    if not row:
+        return None
+    keys = ["version", "lifecycle", "retirement_date", "regional_replacement", "global_replacement", "source"]
+    out = dict(zip(keys, row, strict=True))
+    for k in ("version", "retirement_date"):  # read_csv_auto reads ISO-like strings as dates
+        out[k] = str(out[k]) if out[k] else None
+    return out
+
+
+def _deployability(con, model: str, existing_customer: bool, deployment: str = "global") -> str | None:
+    """Why a new deployment can't be created (Deprecated and not an existing customer), else None."""
+    lc = _lifecycle(con, model)
+    if not lc or lc["lifecycle"] != "Deprecated" or existing_customer:
+        return None
+    regional = deployment == "regional"
+    repl = lc["regional_replacement"] if regional else lc["global_replacement"]
+    msg = (
+        f"{model} {lc['version']} is Deprecated: new customers can't create deployments (only subscriptions that "
+        "have deployed this version before can); pass existing_customer=True if that applies"
+    )
+    if repl:
+        msg += f"; Microsoft's {'regional' if regional else 'global/data zone'} replacement is {repl}"
+    return msg
+
+
 def _convert(
     out: dict, total_key: str, prices, to_currency: str | None, fx_rate: float | None, gst_rate: float
 ) -> dict:
@@ -532,8 +567,11 @@ def _exclusions(m: dict, req, region, today: date) -> list[str]:
     return reasons
 
 
-def _retirement_warnings(models: list[str], catalog: dict, candidates: list[dict], today: date) -> list[dict]:
+def _retirement_warnings(
+    models: list[str], catalog: dict, candidates: list[dict], today: date, lifecycle: dict | None = None
+) -> list[dict]:
     """Models retiring within RETIRE_WARN_DAYS, with the cheapest passing candidate that outlives the window."""
+    lifecycle = lifecycle or {}
     out = []
     for name in dict.fromkeys(models):
         m = catalog.get(name)
@@ -548,7 +586,7 @@ def _retirement_warnings(models: list[str], catalog: dict, candidates: list[dict
         nxt = lasting[0] if lasting else None
         out.append({
             "model": name, "retires": str(m["retirement_date"]), "days_left": (m["retirement_date"] - today).days,
-            "warning": warn,
+            "warning": warn, "lifecycle": lifecycle.get(name),
             "replacement": {"model": nxt["model"], "deployment": nxt["deployment"], "monthly_cost": nxt["monthly_cost"]}
             if nxt else None,
             "replacement_note": None if nxt else "no passing candidate inside the boundary outlives the window; "
@@ -566,6 +604,7 @@ def recommend_model(
     db: Path | None = None,
     data_boundary: str | None = None,
     home_region: str | None = None,
+    existing_customer: bool = False,
 ) -> dict:
     """Cheapest approved model that meets the app's needs and passes its quality bar, priced on the
     app's real token mix. Never recommends a model without an eval result for that app. With a data
@@ -636,6 +675,9 @@ def recommend_model(
         reasons = _exclusions(m, req_row[:3], region if boundary == "none" else None, today_d)
         pm, dep, why, _offered = placed(name, m)
         reasons += why
+        dep_kind = "regional" if "regional" in dep else "global"
+        if name != model and (blocked := _deployability(con, name, existing_customer, dep_kind)):
+            reasons.append(blocked.split(";")[0])
         if reasons:
             excluded.append({"model": name, "reasons": reasons})
             continue
@@ -725,7 +767,11 @@ def recommend_model(
         "provisioned_options_in_boundary": provisioned,
         "boundary_note": _boundary_note(con, boundary, home),
         "retirement_warnings": _retirement_warnings(
-            [x for x in [model, best["model"] if best else None] if x], catalog, candidates, today_d
+            [x for x in [model, best["model"] if best else None] if x],
+            catalog,
+            candidates,
+            today_d,
+            {n: _lifecycle(con, n) for n in [model, best["model"] if best else None] if n},
         ),
         "assumptions": "same token mix and cached share as the window, scaled to 30 days; list prices of the "
         "deployment type shown on each candidate (catalog prices are Global Standard)",
@@ -1449,6 +1495,17 @@ def rag_cost(
     to_currency: str | None = None,
     fx_rate: float | None = None,
     gst_rate: float = 0.0,
+    existing_customer: bool = False,
+    hosting_replicas: int = 0,
+    hosting_vcpu: float = 0.5,
+    hosting_memory_gib: float = 1.0,
+    hosting_active_hours: float = HOURS_PER_MONTH,
+    private_endpoints: int = 0,
+    private_link_gb_month: float = 0.0,
+    private_dns_zones: int = 0,
+    parsed_pages_month: int = 0,
+    parse_model: str = "layout",
+    blob_gb: float = 0.0,
 ) -> dict:
     """Full monthly cost of a RAG application: model tokens (at the deployment type's price in region),
     image input tokens, text and image embeddings, search, semantic-cache hosting and logs, with cost per
@@ -1471,6 +1528,11 @@ def rag_cost(
          "latency_target_s needs output_tokens_per_request, and must be above 0"),
         (fx_rate is None or fx_rate > 0, "fx_rate must be above 0"),
         (0 <= gst_rate < 1, "gst_rate must be 0 to below 1 (0.10 for Australian GST)"),
+        (min(hosting_replicas, private_endpoints, private_dns_zones, parsed_pages_month) >= 0
+         and min(private_link_gb_month, blob_gb) >= 0, "infrastructure counts must be 0 or more"),
+        (hosting_vcpu > 0 and hosting_memory_gib > 0 and 0 <= hosting_active_hours <= HOURS_PER_MONTH,
+         f"hosting vCPU and memory above 0; hosting_active_hours 0-{HOURS_PER_MONTH}"),
+        (parse_model in {"layout", "read"}, "parse_model must be layout or read"),
     ]  # fmt: skip
     for ok, msg in extra:
         if not ok:
@@ -1576,13 +1638,57 @@ def rag_cost(
         )
     if log_gb_month:
         p = prices.get(f"log_analytics/{log_plan}/ingestion")
+        free = 0.0
+        if p is not None and prices._pick(f"log_analytics/{log_plan}/free"):
+            free = prices.get(f"log_analytics/{log_plan}/free") or 0.0
+        billable = max(0.0, log_gb_month - free)
         lines.append(
             {
                 "component": f"Log Analytics ({log_plan})",
-                "monthly_cost": round(log_gb_month * p, 2) if p is not None else None,
-                "detail": f"{log_gb_month} GB",
+                "monthly_cost": round(billable * p, 2) if p is not None else None,
+                "detail": f"{log_gb_month} GB" + (f", first {free:g} GB free" if free else ""),
             }
         )
+
+    def infra(component: str, keys: list[str], cost_fn, detail: str) -> None:
+        vals = [prices.get(k) for k in keys]
+        cost = None if None in vals else round(cost_fn(*vals), 2)
+        lines.append({"component": component, "monthly_cost": cost, "detail": detail})
+
+    if hosting_replicas:
+        idle_h = HOURS_PER_MONTH - hosting_active_hours
+
+        def hosting(va, vi, mem):
+            vcpu_s = hosting_vcpu * (hosting_active_hours * va + idle_h * vi)
+            return hosting_replicas * 3600 * (vcpu_s + hosting_memory_gib * HOURS_PER_MONTH * mem)
+
+        infra(
+            "app hosting (Container Apps)",
+            [f"container_apps/consumption/{k}" for k in ("vcpu_active", "vcpu_idle", "memory")],
+            hosting,
+            f"{hosting_replicas} replica(s) x {hosting_vcpu:g} vCPU / {hosting_memory_gib:g} GiB, "
+            f"{hosting_active_hours:g} active and {idle_h:g} idle hours; requests and free grants not included",
+        )
+    if private_endpoints or private_link_gb_month:
+        infra(
+            "private endpoints",
+            ["private_link/standard/endpoint", "private_link/standard/data_processed"],
+            lambda hr, gb: private_endpoints * HOURS_PER_MONTH * hr + private_link_gb_month * gb,
+            f"{private_endpoints} endpoint(s) x {HOURS_PER_MONTH} h + {private_link_gb_month:g} GB processed",
+        )
+    if private_dns_zones:
+        infra(
+            "private DNS zones", ["dns/private/zone"], lambda z: private_dns_zones * z, f"{private_dns_zones} zone(s)"
+        )
+    if parsed_pages_month:
+        infra(
+            "document parsing (Document Intelligence)",
+            [f"document_intelligence/s0/{parse_model}"],
+            lambda p: parsed_pages_month / 1000 * p,
+            f"{parsed_pages_month:,} pages a month, {parse_model} model",
+        )
+    if blob_gb:
+        infra("blob storage", ["blob/hot_lrs/stored"], lambda g: blob_gb * g, f"{blob_gb:g} GB hot LRS")
 
     known = [x for x in lines if x["monthly_cost"] is not None]
     total = sum(x["monthly_cost"] for x in known)
@@ -1631,6 +1737,10 @@ def rag_cost(
     out = prices.finish(_envelope(con, None, None, data))
     if warn := _retire_warning(model, catalog[model], today_d):
         out["note"] = "; ".join(x for x in [out.get("note"), warn] if x)
+    if blocked := _deployability(con, model, existing_customer, deployment):
+        out["status"] = "not_deployable"
+        out["note"] = "; ".join(x for x in [blocked, out.get("note")] if x)
+    out["data"]["lifecycle"] = _lifecycle(con, model)
     return _convert(out, "total_monthly", prices, to_currency, fx_rate, gst_rate)
 
 

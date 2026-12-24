@@ -108,7 +108,10 @@ Rules:
   same basis (never compare a USD total with an AUD cap). Pass region and deployment so search and model
   prices are the region's own; count images with images_month (never price photos as zero); and use
   output_tokens_per_request with latency_target_s to check whether answers can finish within a latency
-  target. Report every retirement warning with its date and the replacement's cost. A latency
+  target. Report every retirement warning with its date and the replacement's cost. Never recommend a
+  Deprecated model (status not_deployable) to a new customer: say it is blocked unless their subscription has
+  deployed that version before, and price Microsoft's replacement instead. For a full estimate pass the
+  infrastructure arguments (hosting, private endpoints, DNS zones, parsed pages, blob GB, log GB). A latency
   target (for example p95 time to first token) is unverified until a load test passes; no deployment type
   guarantees time to first token.
 - Batch: when a workload includes work that can wait (document indexing, chunking, summaries, ticket QA,

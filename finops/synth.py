@@ -91,19 +91,19 @@ MODEL_CATALOG = [
     ("gpt-6.2-astra", "frontier", 8.00, 0.40, 10.00, 40.00, 1_050_000, 128_000, "responses_only",
      "australiaeast;eastus2", "", True, LIST + WEIGHTS, PRICE_AS_OF, 16.00, 0.80, 60.00, 20.00, None),
     ("gpt-6-astra", "frontier", 10.00, 1.00, 12.50, 50.00, 1_050_000, 128_000, "responses_only",
-     "eastus2", "", False, LIST + "; approval illustrative" + WEIGHTS, PRICE_AS_OF, 20.00, 2.00, 75.00, 25.00,
+     "eastus2", "2028-01-11", False, LIST + "; approval illustrative" + WEIGHTS, PRICE_AS_OF, 20.00, 2.00, 75.00, 25.00,
      None),
     ("gpt-6.2-sol", "large", 2.00, 0.10, 2.50, 10.00, 1_050_000, 128_000, "responses_only",
      "australiaeast;eastus2", "", True, LIST + WEIGHTS, PRICE_AS_OF, 4.00, 0.20, 15.00, 5.00, None),
     ("gpt-6-sol", "large", 2.00, 0.20, 2.50, 10.00, 1_050_000, 128_000, "any",
-     "australiaeast;eastus2", "", False, MS_SOL + "; approval illustrative", PRICE_AS_OF, 4.00, 0.40, 15.00,
+     "australiaeast;eastus2", "2028-03-11", False, MS_SOL + "; approval illustrative", PRICE_AS_OF, 4.00, 0.40, 15.00,
      5.00, None),
     ("gpt-6.1-terra", "medium", 1.00, 0.05, 1.25, 5.00, 1_050_000, 128_000, "any",
-     "australiaeast;eastus2", "", True, LIST, PRICE_AS_OF, None, None, None, None, None),
+     "australiaeast;eastus2", "2027-10-26", True, LIST, PRICE_AS_OF, None, None, None, None, None),
     ("gpt-6-luna", "small", 0.10, 0.01, 0.125, 0.50, 1_050_000, 128_000, "any",
-     "australiaeast;eastus2", "", True, LIST + WEIGHTS, PRICE_AS_OF, 0.20, 0.02, 0.75, 0.25, None),
+     "australiaeast;eastus2", "2028-03-11", True, LIST + WEIGHTS, PRICE_AS_OF, 0.20, 0.02, 0.75, 0.25, None),
     ("gpt-5.6-terra", "medium", 2.00, 0.20, 2.50, 12.00, 400_000, 128_000, "any",
-     "australiaeast;eastus2", "2027-02-28", True, "input/output list price; rest illustrative", PRICE_AS_OF,
+     "australiaeast;eastus2", "2028-01-11", True, "input/output list price; rest illustrative", PRICE_AS_OF,
      None, None, None, None, None),
     # Step 20: verified against the Azure Retail Prices API (Australia East, Global Standard meters) and the
     # Microsoft Learn retirement schedule on 2026-12-24. Context window and approval are illustrative.
@@ -114,6 +114,10 @@ MODEL_CATALOG = [
     ("gpt-4.1-mini", "small", 0.40, 0.10, 0.0, 1.60, 1_000_000, 32_000, "any",
      "australiaeast;eastus2", "2027-04-14", False, RETAIL_GL + "; deprecated, context illustrative", VERIFIED_ON,
      None, None, None, None, None),
+    # gpt-4o 2024-11-20: Legacy (new deployments allowed) until 2027-04-14; Global prices verified 2026-12-24.
+    ("gpt-4o", "medium", 2.50, 1.25, 0.0, 10.00, 128_000, 16_384, "any",
+     "australiaeast;eastus2", "2027-04-14", False, RETAIL_GL + "; version 2024-11-20; context per Microsoft Learn",
+     VERIFIED_ON, None, None, None, None, None),
 ]  # fmt: skip
 
 # Step 20: where each model can run, by deployment type and region, with that deployment's own token prices.
@@ -137,11 +141,38 @@ MODEL_DEPLOYMENTS = [
     ("gpt-4.1-mini", "global_standard", "australiaeast", "", 0.40, 0.10, 0.0, 1.60, RETAIL_GL, True, VERIFIED_ON),
     ("gpt-4.1-mini", "regional_standard", "australiaeast", "", 0.44, 0.11, 0.0, 1.76,
      RETAIL + " (regnl meters)", True, VERIFIED_ON),
+    ("gpt-4o", "global_standard", "australiaeast", "", 2.50, 1.25, 0.0, 10.00, RETAIL_GL, True, VERIFIED_ON),
+    ("gpt-4o", "regional_standard", "australiaeast", "", 2.75, 1.375, 0.0, 11.00,
+     RETAIL + " (gpt 4o 1120 regnl meters)", True, VERIFIED_ON),
     *[(m, "data_zone_standard", "australiaeast", "apac", None, None, None, None, AVAIL, True, VERIFIED_ON)
       for m in ("gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna")],
     *[(m, "regional_provisioned", "australiaeast", "", None, None, None, None, AVAIL, True, VERIFIED_ON)
       for m in ("gpt-5.6-sol", "gpt-5.4", "gpt-5.4-mini", "gpt-5.2", "gpt-5.1", "gpt-5", "gpt-5-mini",
                 "gpt-4.1", "gpt-4.1-mini", "gpt-4o", "gpt-4o-mini")],
+]  # fmt: skip
+
+# Model lifecycle (Microsoft Learn "Model retirement schedule" and "Foundry Models lifecycle and support policy",
+# checked 2026-12-24). Deprecated = existing customers only: a subscription that has never deployed that model
+# version can't create a deployment. Legacy = still open to new deployments. Replacements are Microsoft's.
+LIFECYCLE_COLUMNS = [
+    "model", "version", "lifecycle", "retirement_date", "regional_replacement", "global_replacement", "source",
+    "verified", "as_of",
+]  # fmt: skip
+SCHEDULE = "Microsoft Learn model retirement schedule, checked 2026-12-24"
+MODEL_LIFECYCLE = [
+    ("gpt-4.1-mini", "2025-04-14", "Deprecated", "2027-04-14", "gpt-5-mini", "gpt-6-luna", SCHEDULE, True, VERIFIED_ON),
+    ("gpt-4.1", "2025-04-14", "Deprecated", "2027-04-14", "", "", SCHEDULE, True, VERIFIED_ON),
+    ("gpt-4.1-nano", "2025-04-14", "Deprecated", "2027-04-14", "", "", SCHEDULE, True, VERIFIED_ON),
+    ("gpt-4o-mini", "2024-07-18", "Deprecated", "2027-04-14", "gpt-5-mini", "gpt-6-luna", SCHEDULE, True, VERIFIED_ON),
+    ("gpt-4o", "2024-11-20", "Legacy", "2027-04-14", "gpt-5.1", "gpt-6-luna", SCHEDULE, True, VERIFIED_ON),
+    ("gpt-5.6-sol", "2026-07-09", "GA", "2028-01-11", "", "", SCHEDULE, True, VERIFIED_ON),
+    ("gpt-5.6-luna", "2026-07-09", "GA", "2028-01-11", "", "", SCHEDULE, True, VERIFIED_ON),
+    ("gpt-5.6-terra", "2026-07-09", "GA", "2028-01-11", "", "", SCHEDULE, True, VERIFIED_ON),
+    ("gpt-6-astra", "2026-09-03", "GA", "2028-01-11", "", "", SCHEDULE, True, VERIFIED_ON),
+    ("gpt-6-luna", "2026-09-22", "GA", "2028-03-11", "", "", SCHEDULE, True, VERIFIED_ON),
+    ("gpt-6-sol", "2026-09-22", "GA", "2028-03-11", "", "", SCHEDULE, True, VERIFIED_ON),
+    ("gpt-6.1-sol", "2026-09-29", "GA", "2028-03-11", "", "", SCHEDULE, True, VERIFIED_ON),
+    ("gpt-6.1-terra", "2026-10-26", "GA", "2027-10-26", "", "", SCHEDULE, True, VERIFIED_ON),
 ]  # fmt: skip
 
 # Step 20: provisioned throughput sizing, from Microsoft Learn "Determine PTU sizing for a workload"
@@ -254,6 +285,27 @@ SERVICE_PRICES = [
      VERIFIED_ON),
     ("redis", "managed", "node", "node-hour", None, "", "fill from the Azure pricing calculator", False,
      PRICE_AS_OF),
+    ("log_analytics", "analytics", "ingestion", "GB", 3.34, "australiaeast", RETAIL + " (above the free allowance)",
+     True, VERIFIED_ON),
+    ("log_analytics", "analytics", "free", "GB-month", 5.0, "australiaeast", RETAIL + " (first 5 GB at $0)", True,
+     VERIFIED_ON),
+    ("log_analytics", "analytics", "retention", "GB-month", 0.15, "australiaeast", RETAIL, True, VERIFIED_ON),
+    ("container_apps", "consumption", "vcpu_active", "vCPU-second", 0.000034, "australiaeast", RETAIL, True,
+     VERIFIED_ON),
+    ("container_apps", "consumption", "vcpu_idle", "vCPU-second", 0.000004, "australiaeast", RETAIL, True,
+     VERIFIED_ON),
+    ("container_apps", "consumption", "memory", "GiB-second", 0.000004, "australiaeast", RETAIL + " (active and idle)",
+     True, VERIFIED_ON),
+    ("private_link", "standard", "endpoint", "endpoint-hour", 0.01, "global",
+     "Azure Retail Prices API (region-neutral)", True, VERIFIED_ON),
+    ("private_link", "standard", "data_processed", "GB", 0.01, "global",
+     "Azure Retail Prices API (region-neutral; first 1 PB, each direction)", True, VERIFIED_ON),
+    ("dns", "private", "zone", "zone-month", 0.50, "global", "Azure Retail Prices API (first 25 zones)", True,
+     VERIFIED_ON),
+    ("document_intelligence", "s0", "layout", "1K pages", 10.0, "australiaeast", RETAIL, True, VERIFIED_ON),
+    ("document_intelligence", "s0", "read", "1K pages", 1.5, "australiaeast", RETAIL + " (first 1M pages)", True,
+     VERIFIED_ON),
+    ("blob", "hot_lrs", "stored", "GB-month", 0.02, "australiaeast", RETAIL + " (first 50 TB)", True, VERIFIED_ON),
     ("log_analytics", "analytics", "ingestion", "GB", None, "", "fill from the Azure pricing calculator", False,
      PRICE_AS_OF),
     ("log_analytics", "basic", "ingestion", "GB", None, "", "fill from the Azure pricing calculator", False,
@@ -411,6 +463,7 @@ def main() -> None:
     pd.DataFrame(APP_REQUIREMENTS, columns=APP_REQUIREMENT_COLUMNS).to_csv(DATA / "app_requirements.csv", index=False)
     pd.DataFrame(MODEL_DEPLOYMENTS, columns=DEPLOYMENT_COLUMNS).to_csv(DATA / "model_deployments.csv", index=False)
     pd.DataFrame(PTU_SPECS, columns=PTU_SPEC_COLUMNS).to_csv(DATA / "ptu_specs.csv", index=False)
+    pd.DataFrame(MODEL_LIFECYCLE, columns=LIFECYCLE_COLUMNS).to_csv(DATA / "model_lifecycle.csv", index=False)
     pd.DataFrame(MODEL_EVALS, columns=["application", "model", "eval_set", "cases", "pass_rate", "eval_date"]).to_csv(
         DATA / "model_evals.csv", index=False
     )

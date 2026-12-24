@@ -8,3 +8,4 @@ Used by the pipeline when `$FINOPS_DATA` has no file of the same name.
 
 `python -m finops.sources.azure_prices --region <region>` keeps the prices current in `$FINOPS_DATA`.
 Regenerate these files from `finops/synth.py` (`PTU_SPECS`, `MODEL_DEPLOYMENTS`) when you update them.
+- `model_lifecycle.csv`: Microsoft Learn "Model retirement schedule" and lifecycle policy, checked 2026-12-24 (Deprecated = existing customers only).

@@ -45,6 +45,12 @@ ADVICE_TABLES = [
         "as_of DATE",
     ),
     (
+        "dim_model_lifecycle",
+        "model_lifecycle.csv",
+        "model VARCHAR, version VARCHAR, lifecycle VARCHAR, retirement_date DATE, regional_replacement VARCHAR, "
+        "global_replacement VARCHAR, source VARCHAR, verified BOOLEAN, as_of DATE",
+    ),
+    (
         "dim_model_eval",
         "model_evals.csv",
         "application VARCHAR, model VARCHAR, eval_set VARCHAR, cases BIGINT, pass_rate DOUBLE, eval_date DATE",
