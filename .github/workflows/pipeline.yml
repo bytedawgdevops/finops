@@ -286,6 +286,9 @@ jobs:
           FOUNDRY_RESOURCE: ${{ vars.FOUNDRY_RESOURCE }}
           FOUNDRY_MODEL: ${{ vars.FOUNDRY_MODEL }}
           EVAL_MIN_SCORE: ${{ vars.EVAL_MIN_SCORE }}
+          EVAL_TRIALS: ${{ vars.EVAL_TRIALS }} # runs per case; a case passes only if every run passes
+          FINOPS_JUDGE_ENDPOINT: ${{ vars.FINOPS_JUDGE_ENDPOINT }} # optional Azure OpenAI rubric judge
+          FINOPS_JUDGE_DEPLOYMENT: ${{ vars.FINOPS_JUDGE_DEPLOYMENT }}
         run: |
           if [ -n "$FOUNDRY_RESOURCE" ]; then
             export CLAUDE_CODE_USE_FOUNDRY=1 ANTHROPIC_FOUNDRY_RESOURCE="$FOUNDRY_RESOURCE" FINOPS_MODEL="$FOUNDRY_MODEL"
@@ -297,7 +300,9 @@ jobs:
           python -m finops.provider
           pytest -q -m live -rs
           if [ -n "$EVAL_MIN_SCORE" ]; then
-            python -m finops.evals --build-synthetic --min-score "$EVAL_MIN_SCORE"
+            args=(--build-synthetic --min-score "$EVAL_MIN_SCORE" --trials "${EVAL_TRIALS:-1}")
+            if [ -n "$FINOPS_JUDGE_ENDPOINT" ]; then args+=(--judge azure-openai); fi
+            python -m finops.evals "${args[@]}"
           fi
 
   deploy-production:

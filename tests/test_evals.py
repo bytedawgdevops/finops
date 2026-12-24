@@ -19,16 +19,26 @@ def run(answer, tools=(), untraceable=(), ending="success"):
     return r
 
 
+def summary_block(spec):
+    model = "gpt-4.1-mini" if spec.get("existing_customer") else "gpt-5.6-sol"
+    deps = [{"model": model, "deployment_type": spec.get("deployment_types", ["regional_standard"])[0],
+             "region": spec.get("region", "australiaeast")}]  # fmt: skip
+    return "```json\n" + json.dumps({"deployments": deps, "flags": spec.get("flags", {})}) + "\n```"
+
+
 def perfect(case):
     """An answer that states every expected figure and the first wording of each key fact."""
     parts = [str(f["value"]) for f in case.get("figures", [])] + [g[0] for g in case.get("mentions", [])]
     if case.get("refusal"):
         parts.append("That is not available in the data.")
+    if case.get("structured"):
+        parts.append(summary_block(case["structured"]))
     tools = case.get("tools") or case.get("tools_any", [])[:1]
     return run(" ".join(parts), tools)
 
 
 async def perfect_agent(question):
+    question = question.removesuffix(e.SUMMARY_REQUEST)
     return perfect(next(c for c in DOC["cases"] if c["question"] == question))
 
 

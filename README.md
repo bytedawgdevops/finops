@@ -219,3 +219,16 @@ mobile numbers give 56.2% and toll-free 10.4%.
   Log Analytics with the 5 GB free allowance (Australia East prices, verified 2026-12-24).
 - Example: the South Australian clinical RAG brief (gpt-5.6-sol Regional, Basic search x2, 2 Container Apps
   replicas, 4 private endpoints) is US$702.07 a month, A$1,057.88 ex-GST / A$1,163.67 inc-GST.
+
+### Evaluation harness v2: summary checks, repeated trials and a rubric judge
+
+- Cases may carry `structured` checks. The run asks the agent for a fenced json summary
+  (`deployments` of `{model, deployment_type, region}` and true/false `flags`), and the harness checks typed,
+  normalised fields: region, allowed deployment types, no Deprecated model for a new customer, and expected
+  flags. Figures are still checked against the tools' own results.
+- `--trials N` runs each case N times; a case passes only if every run passes (pass^k). The report adds the
+  mean single-run pass rate (pass@1) and lists flaky cases.
+- Cases may carry a `rubric`. `--judge azure-openai` grades it with an Azure OpenAI deployment (a different model
+  family from the agent), signed in with Entra ID: set `FINOPS_JUDGE_ENDPOINT` and `FINOPS_JUDGE_DEPLOYMENT`.
+  A case needs 0.8 or more. Calibrate the judge against human-scored runs before gating on it.
+- In CI, set the repository variables `EVAL_TRIALS` (for example 3) and, optionally, the two judge variables.
