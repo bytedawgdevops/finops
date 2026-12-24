@@ -61,8 +61,23 @@ def test_speech_pipeline_details():
     assert "more than pay-as-you-go" in stt["detail"]
 
 
-def test_country_note_and_no_customers():
-    assert "US list prices" in run(country="au")["note"]
+def test_prices_come_from_the_country_region():
+    def regions(r):
+        return {u["price"]: u["region"] for u in r["data"]["prices_used"]}
+
+    au = run(country="au")
+    assert "processes every model globally" in au["note"]
+    assert {v for k, v in regions(au).items() if k.startswith(("voice_live", "speech"))} == {"australiaeast"}
+    assert regions(au)["phone/twilio_au_local/inbound"] == "au"
+    us = run()
+    assert {v for k, v in regions(us).items() if k.startswith("voice_live")} == {"eastus2"} and us.get("note") is None
+    sp = run(country="au", pipeline="speech_plus_model", model="gpt-4.1-mini", stt_commitment="2k")
+    assert {v for k, v in regions(sp).items() if k.startswith("speech")} == {"australiaeast"}
+    assert "globally" not in sp["note"]
+    assert regions(run(pipeline="speech_plus_model", model="gpt-4.1-mini"))["speech/s1/speech_to_text"] == "eastus"
+
+
+def test_no_customers():
     d = t.voice_call_cost(1000, 2, today=T)["data"]
     assert "unit_economics" not in d and d["minutes_month"] == 2000
 

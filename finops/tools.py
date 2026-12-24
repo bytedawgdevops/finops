@@ -866,7 +866,8 @@ class _Prices:
     def _pick(self, key: str):
         """The row for the asked region, else a region-neutral row, else the first row (its region is reported)."""
         rows = self.rows.get(key) or []
-        exact = [r for r in rows if self.region and (r[2] or "").lower() == self.region.lower()]
+        wanted = [self.region] if isinstance(self.region, str) else list(self.region or [])
+        exact = [r for w in wanted for r in rows if (r[2] or "").lower() == w.lower()]
         neutral = [r for r in rows if (r[2] or "").lower() in ("", "global")]
         for found in (exact, neutral, rows):
             if found:
@@ -1448,6 +1449,7 @@ def rag_cost(
 
 VOICE_PIPELINES = {"voice_live_standard", "voice_live_lite", "speech_plus_model"}
 VOICE_NUMBERS = {"us": {"local", "toll_free"}, "au": {"local", "mobile", "toll_free"}}
+VOICE_REGIONS = {"us": ("eastus2", "eastus"), "au": ("australiaeast",)}  # Azure regions priced per country
 STT_COMMITMENTS = {"none": None, "2k": 2_000, "10k": 10_000, "50k": 50_000}
 # Audio tokens a second in and out (Microsoft Learn, Voice Live token estimation).
 AUDIO_IN_PER_S = 10
@@ -1510,7 +1512,8 @@ def voice_call_cost(
     if err := _bad_overrides(overrides):
         return _error(err)
     con = _con(db)
-    prices = _Prices(con, date.fromisoformat(today) if today else date.today(), overrides)
+    regions = VOICE_REGIONS[country]
+    prices = _Prices(con, date.fromisoformat(today) if today else date.today(), overrides, regions)
     minutes = calls_month * avg_call_minutes
     seconds = avg_call_minutes * 60
     talk_s = seconds * agent_talk_share
@@ -1635,8 +1638,12 @@ def voice_call_cost(
             "basis": "gross margin = (revenue - these costs) / revenue; payment fees, support and taxes not included",
         }
     notes = []
-    if country != "us":
-        notes.append("speech and Voice Live prices are US list prices; check the price for your Azure region")
+    if country == "au" and pipeline.startswith("voice_live"):
+        notes.append(
+            "Voice Live in Australia East processes every model globally (no Regional option), so transcripts "
+            "and prompts can leave Australia; speech-to-text (azure-speech) and standard neural voices stay in "
+            "the region, HD voices are global"
+        )
     if model_note:
         notes.append(model_note)
     data["assumptions"] = (
