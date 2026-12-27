@@ -3,13 +3,14 @@
 Safety rules, all enforced here:
   - Kill switch: nothing is applied unless ACTIONS_ENABLED=true. Otherwise every approved proposal gets a
     dry-run receipt describing exactly what would be done.
-  - Only actions in finops/actions.py, approved (by a person, or by policy for the auto tier), whose payload
-    hash still matches the hash that was approved.
+  - Only actions in finops/actions.py, approved by a named approver (goals.toml [policy] approvers), whose
+    payload hash still matches the hash that was approved. There is no automatic approval.
   - One operation key runs once: a receipt is written *before* the change, so a crash leaves "started",
     which the next run marks "unknown" for a person to reconcile. Unknown results are never retried.
   - At most max_actions_per_day (goals.toml) applied per day.
-  - Azure changes (budgets, models, deployment tiers) have no live handler yet: they are planned and
-    marked skipped, so turning on ACTIONS_ENABLED can't change Azure until a handler is added and reviewed.
+  - Advisory only: Azure changes (budgets, models, deployment types) are recommendations. The executor never
+    applies them, even approved and with ACTIONS_ENABLED=true; it writes the plan and a person makes the
+    change by hand (proposals mark-applied). Only messages to the owner can be delivered.
 
 Run:  python -m finops.executor        (after each watch run, or on its own schedule)
 """
@@ -22,8 +23,11 @@ import sys
 from datetime import date
 
 from finops import goals, notify, proposals
+from finops.actions import APPLIED_BY_PEOPLE
 
-LIVE_HANDLERS = {"notify", "open_ticket"}  # actions with a handler that can really run
+LIVE_HANDLERS = frozenset({"notify", "open_ticket"})  # messages only; nothing here changes Azure
+if LIVE_HANDLERS & APPLIED_BY_PEOPLE:  # a real check, not an assert: it must survive python -O
+    raise RuntimeError("recommend-only actions must never get a live handler")
 
 
 def enabled() -> bool:
@@ -50,19 +54,17 @@ def plan(p: dict) -> dict:
 
 def _apply(p: dict, send=notify.send) -> tuple[str, dict]:
     """Do the change. Returns (status, detail). Only LIVE_HANDLERS reach the outside world."""
+    if p["action"] in APPLIED_BY_PEOPLE or p["action"] not in LIVE_HANDLERS:
+        return "skipped", {"reason": f"{p['action']} is a recommendation; a person applies it by hand using the plan"}
     owner = goals.for_app(p["application"])["owner"]
     if p["action"] == "notify":
         r = send(
             f"FinOps: {p['application']}", [p["params"]["message"]], {"Owner": owner, "Proposal": p["proposal_id"]}
         )
         return ("applied" if r["status"] == "ok" else "failed"), r
-    if p["action"] == "open_ticket":
-        # No ticket system is wired up yet: the ticket is delivered as a message to the owner.
-        r = send(
-            f"Ticket: {p['params']['title']}", [p["params"]["body"]], {"Owner": owner, "Proposal": p["proposal_id"]}
-        )
-        return ("applied" if r["status"] == "ok" else "failed"), r
-    return "skipped", {"reason": f"no live handler for {p['action']} yet; apply it by hand using the plan"}
+    # open_ticket: no ticket system is wired up yet, so the ticket is delivered as a message to the owner.
+    r = send(f"Ticket: {p['params']['title']}", [p["params"]["body"]], {"Owner": owner, "Proposal": p["proposal_id"]})
+    return ("applied" if r["status"] == "ok" else "failed"), r
 
 
 def _today() -> date:
@@ -91,6 +93,14 @@ def run(send=notify.send) -> dict:
     approved = c.execute("SELECT proposal_id FROM proposals WHERE status = 'approved' ORDER BY created_at").fetchall()
     for (pid,) in approved:
         p = proposals.get(pid, c)
+        who = proposals.approver(pid, c) or ""
+        if who.startswith("policy:") or not goals.is_approver(who, g):
+            c.execute(
+                "UPDATE proposals SET status = 'needs_review', review_note = ? WHERE proposal_id = ?",
+                ["not approved by a named approver; approve again", pid],
+            )
+            out["held"].append(pid)
+            continue
         if proposals.approval_hash(pid, c) != p["payload_hash"] or proposals.payload_hash(p) != p["payload_hash"]:
             c.execute(
                 "UPDATE proposals SET status = 'needs_review', review_note = ? WHERE proposal_id = ?",

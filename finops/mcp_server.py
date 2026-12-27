@@ -6,7 +6,7 @@ With mcp 1.x use: from mcp.server.fastmcp import FastMCP as MCPServer
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
-from finops import tools
+from finops import guidance, tools
 
 server = MCPServer(
     name="finops-tools",
@@ -361,6 +361,15 @@ def voice_call_cost(
         stt_commitment, fixed_monthly, customers, price_per_customer, target_margin, overrides=overrides,
         to_currency=to_currency, fx_rate=fx_rate, gst_rate=gst_rate,
     )  # fmt: skip
+
+
+@server.tool(annotations=RO)
+def framework_guidance(topic: str | None = None) -> dict:
+    """FinOps Foundation (FinOps for AI) and Microsoft (Foundry, Well-Architected) practices for a topic:
+    model_selection, allocation, unit_economics, budgeting, anomalies, capacity, token_efficiency,
+    infrastructure or governance. Omit topic to list them. Each practice names its source and the tools that
+    put numbers on it. Cite the source when you recommend."""
+    return guidance.framework_guidance(topic)
 
 
 if __name__ == "__main__":

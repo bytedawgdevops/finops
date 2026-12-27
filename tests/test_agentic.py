@@ -32,6 +32,7 @@ BUDGET_ALERT = {  # the budget alert body as documented by Microsoft (noncommon 
         "NotificationThresholdAmount": "8000.0",
     },
 }
+APPROVER = "bytedawgdevops"  # goals.toml [policy] approvers
 NOTE = {"rationale": "Spend crossed the warning threshold.", "risk": "Low.", "rollback": "Restore the old setting."}
 
 
@@ -53,7 +54,7 @@ def budget_alert_proposal(**kw):
 
 def approve(pid):
     p = proposals.get(pid)
-    return proposals.decide(pid, "approve", "Josh", p["payload_hash"][:12])
+    return proposals.decide(pid, "approve", APPROVER, p["payload_hash"][:12])
 
 
 # --- goals --------------------------------------------------------------------------------------------
@@ -94,10 +95,11 @@ def test_proposal_rules():
 
 
 def test_tiers_and_duplicates():
-    auto = proposals.propose_change("notify", "doc-summariser", {"message": "Spend is up."}, **NOTE)
-    assert auto["data"]["proposal_status"] == "approved" and auto["data"]["tier"] == "auto"
+    msg = proposals.propose_change("notify", "doc-summariser", {"message": "Spend is up."}, **NOTE)
+    assert msg["data"]["proposal_status"] == "proposed" and msg["data"]["tier"] == "approval"  # never automatic
     first = budget_alert_proposal()
-    assert first["data"]["proposal_status"] == "proposed"
+    assert first["data"]["proposal_status"] == "proposed" and first["data"]["tier"] == "recommend"
+    assert "by hand" in first["data"]["next"]
     again = budget_alert_proposal()
     assert (
         again["data"]["outcome"] == "already_proposed" and again["data"]["proposal_id"] == first["data"]["proposal_id"]
@@ -122,15 +124,17 @@ def test_switch_model_needs_a_passing_eval():
 def test_approval_is_bound_to_the_hash_and_a_person():
     pid = budget_alert_proposal()["data"]["proposal_id"]
     h = proposals.get(pid)["payload_hash"]
-    assert proposals.decide(pid, "approve", "Josh", h[:6])["status"] == "error"  # too short
-    assert proposals.decide(pid, "approve", "Josh", "0" * 12)["status"] == "error"  # wrong hash
+    assert proposals.decide(pid, "approve", APPROVER, h[:6])["status"] == "error"  # too short
+    assert proposals.decide(pid, "approve", APPROVER, "0" * 12)["status"] == "error"  # wrong hash
     assert proposals.decide(pid, "approve", "policy:auto", h[:12])["status"] == "error"  # must be a person
-    assert proposals.decide(pid, "maybe", "Josh")["status"] == "error"
-    assert proposals.decide(pid, "approve", "Josh", h[:12])["data"]["proposal_status"] == "approved"
-    assert proposals.decide(pid, "reject", "Josh")["status"] == "error"  # already decided
+    assert proposals.decide(pid, "maybe", APPROVER)["status"] == "error"
+    assert proposals.decide(pid, "approve", APPROVER, h[:12])["data"]["proposal_status"] == "approved"
+    assert proposals.decide(pid, "reject", APPROVER)["status"] == "error"  # already decided
+    assert proposals.decide(pid, "approve", "Someone Else", h[:12])["status"] == "error"  # not an approver
     other = proposals.propose_change("notify", "zz", {"message": "m"}, **NOTE)["data"]["proposal_id"]
-    assert proposals.decide(other, "reject", "Josh")["status"] == "error"  # auto tier is already approved
-    assert proposals.decide("nope", "reject", "Josh")["status"] == "error"
+    assert proposals.get(other)["status"] == "proposed"  # messages wait for approval too
+    assert proposals.decide(other, "reject", "Someone Else")["data"]["proposal_status"] == "rejected"
+    assert proposals.decide("nope", "reject", APPROVER)["status"] == "error"
 
 
 def test_cli(capsys):
@@ -138,8 +142,8 @@ def test_cli(capsys):
     assert proposals.main(["list", "--status", "proposed"]) == 0
     assert proposals.main(["show", pid]) == 0 and proposals.main(["show", "nope"]) == 1
     h = proposals.get(pid)["payload_hash"]
-    assert proposals.main(["approve", pid, "--by", "Josh", "--hash", h[:12]]) == 0
-    assert proposals.main(["mark-applied", pid, "--by", "Josh", "--on", "2026-11-15"]) == 0
+    assert proposals.main(["approve", pid, "--by", APPROVER, "--hash", h[:12]]) == 0
+    assert proposals.main(["mark-applied", pid, "--by", APPROVER, "--on", "2026-11-15"]) == 0
     assert proposals.list_proposals("bogus")["status"] == "error"
 
 
@@ -164,6 +168,8 @@ def test_live_runs_only_live_handlers(monkeypatch):
 
     n = proposals.propose_change("notify", "doc-summariser", {"message": "Spend is up."}, **NOTE)["data"]["proposal_id"]
     b = budget_alert_proposal()["data"]["proposal_id"]
+    assert executor.run(send)["applied"] == [] and sent == []  # nothing runs before approval
+    approve(n)
     approve(b)
     r = executor.run(send)
     assert r["applied"] == [n] and sent == ["FinOps: doc-summariser"]
@@ -174,11 +180,13 @@ def test_live_runs_only_live_handlers(monkeypatch):
 
 def test_daily_cap_and_failures(monkeypatch, tmp_path):
     g = tmp_path / "goals.toml"
-    g.write_text("[defaults]\nmax_actions_per_day = 1\n")
+    g.write_text(f'[policy]\napprovers = ["{APPROVER}"]\n\n[defaults]\nmax_actions_per_day = 1\n')
     monkeypatch.setenv("FINOPS_GOALS", str(g))
     monkeypatch.setenv("ACTIONS_ENABLED", "true")
     a = proposals.propose_change("notify", "a", {"message": "one"}, **NOTE)["data"]["proposal_id"]
     b = proposals.propose_change("notify", "b", {"message": "two"}, **NOTE)["data"]["proposal_id"]
+    approve(a)
+    approve(b)
     r = executor.run(lambda *a, **k: {"status": "error"})
     assert r["failed"] == [a] and r["held"] == [b]  # second waits for tomorrow
     assert proposals.get(a)["status"] == "failed" and proposals.get(b)["status"] == "approved"
@@ -187,6 +195,7 @@ def test_daily_cap_and_failures(monkeypatch, tmp_path):
 def test_crash_mid_change_is_unknown_not_retried(monkeypatch):
     monkeypatch.setenv("ACTIONS_ENABLED", "true")
     pid = proposals.propose_change("notify", "a", {"message": "m"}, **NOTE)["data"]["proposal_id"]
+    approve(pid)
 
     def boom(*a, **k):
         raise TimeoutError
@@ -194,6 +203,9 @@ def test_crash_mid_change_is_unknown_not_retried(monkeypatch):
     assert executor.run(boom)["unknown"] == [pid]
     c = proposals.con()  # simulate a run killed after writing "started"
     pid2 = proposals.propose_change("notify", "b", {"message": "m"}, **NOTE)["data"]["proposal_id"]
+    c.close()
+    approve(pid2)
+    c = proposals.con()
     key = proposals.get(pid2, c)["operation_key"]
     c.execute("INSERT INTO receipts VALUES (?, 'live', ?, 'started', '{}', now(), NULL, current_date)", [key, pid2])
     c.close()
@@ -226,8 +238,8 @@ def test_follow_up_after_manual_apply():
     ]
     pid = budget_alert_proposal(expected_saving_monthly=100.0, currency="USD", finding_id=fid)["data"]["proposal_id"]
     approve(pid)
-    assert proposals.mark_applied(pid, "Josh", "2026-11-15")["data"]["followup"]
-    assert proposals.mark_applied(pid, "Josh", "2026-11-15")["status"] == "error"  # already done
+    assert proposals.mark_applied(pid, APPROVER, "2026-11-15")["data"]["followup"]
+    assert proposals.mark_applied(pid, APPROVER, "2026-11-15")["status"] == "error"  # already done
     assert followup.check_due(date(2026, 11, 20)) == []  # not due yet (7 days)
     res = followup.check_due(date(2026, 11, 30))
     assert len(res) == 1 and res[0]["status"] in {"confirmed", "partial", "regressed"}
@@ -240,11 +252,11 @@ def test_follow_up_after_manual_apply():
 
 def test_mark_applied_rules():
     pid = budget_alert_proposal()["data"]["proposal_id"]
-    assert proposals.mark_applied(pid, "Josh", "2026-11-15")["status"] == "error"  # not approved yet
+    assert proposals.mark_applied(pid, APPROVER, "2026-11-15")["status"] == "error"  # not approved yet
     approve(pid)
     assert proposals.mark_applied(pid, "", "2026-11-15")["status"] == "error"
-    assert proposals.mark_applied(pid, "Josh", "15/11/2026")["status"] == "error"
-    assert proposals.mark_applied(pid, "Josh", "2026-11-15")["data"]["followup"] is False  # no expected saving
+    assert proposals.mark_applied(pid, APPROVER, "15/11/2026")["status"] == "error"
+    assert proposals.mark_applied(pid, APPROVER, "2026-11-15")["data"]["followup"] is False  # no expected saving
 
 
 # --- Teams delivery -----------------------------------------------------------------------------------
@@ -409,7 +421,7 @@ def test_untraceable_saving_blocks_approval():
     s, md = asyncio.run(watch.run_watch(ask=fake_agent(saving_from_tool=False)))
     p = proposals.list_proposals()["data"]["proposals"][0]
     assert p["status"] == "needs_review" and "4321.99" in p["review_note"]
-    assert proposals.decide(p["proposal_id"], "approve", "Josh", p["payload_hash"][:12])["status"] == "error"
+    assert proposals.decide(p["proposal_id"], "approve", APPROVER, p["payload_hash"][:12])["status"] == "error"
     assert "Needs review" in md.read_text()
 
 
@@ -426,7 +438,7 @@ def test_actions_server_tools_delegate(monkeypatch):
 
     assert srv.get_goals("triage-assistant")["data"]["goals"]["owner"] == "clinical-ops"
     r = srv.propose_change("notify", "doc-summariser", {"message": "Spend is up."}, **NOTE)
-    assert r["data"]["tier"] == "auto"
+    assert r["data"]["tier"] == "approval" and r["data"]["proposal_status"] == "proposed"
     assert srv.list_proposals()["data"]["count"] == 1 and srv.list_followups()["data"]["count"] == 0
     assert srv.get_trigger_event()["status"] == "error"  # not an event run
 
@@ -442,7 +454,7 @@ def test_image_ships_the_goals_file():
 
 def test_rejected_change_is_not_proposed_again():
     pid = budget_alert_proposal()["data"]["proposal_id"]
-    assert proposals.decide(pid, "reject", "Josh", note="not now")["status"] == "ok"
+    assert proposals.decide(pid, "reject", APPROVER, note="not now")["status"] == "ok"
     again = budget_alert_proposal()
     assert again["status"] == "error" and "rejected" in again["message"]
 
@@ -451,7 +463,7 @@ def test_needs_review_can_be_rejected_but_not_approved():
     pid = budget_alert_proposal()["data"]["proposal_id"]
     proposals.flag_for_review(pid, "figure not found")
     assert approve(pid)["status"] == "error"
-    assert proposals.decide(pid, "reject", "Josh")["data"]["proposal_status"] == "rejected"
+    assert proposals.decide(pid, "reject", APPROVER)["data"]["proposal_status"] == "rejected"
 
 
 def test_goals_can_raise_the_quality_bar_but_not_lower_it(tmp_path, monkeypatch):

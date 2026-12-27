@@ -1,4 +1,8 @@
-# FinOps Agent (read-only v1)
+# FinOps Agent (advisory only)
+
+The agent writes reports and recommendations: AI spend reports, which model to use, budgets, project plans,
+documentation, and AI infrastructure recommendations grounded in the FinOps Foundation and Microsoft
+guidance. People decide. See "Advisory-only restrictions" below.
 
 Follow the "FinOps build guide" doc. Quick start:
 
@@ -26,8 +30,9 @@ Edit `requirements.in` / `requirements-dev.in`, then regenerate the hash-pinned 
 
 - `pipeline.yml`: lint, tests (3.11-3.13), Bandit, pip-audit, dependency review, Gitleaks,
   actionlint + zizmor, Hadolint, image scan (Grype) and SBOM on every PR. On main: push to
-  GHCR, provenance attestation, keyless cosign signature, then deploy to staging (signature
-  verified, smoke test, live tests) and production (manual approval).
+  GHCR, provenance attestation and keyless cosign signature. Nothing deploys automatically: run the
+  workflow by hand from main with target `staging` or `production` (signature verified, smoke test, live
+  tests; production after staging and the environment's reviewers).
 - `codeql.yml`: CodeQL security-extended for Python and the workflows themselves.
 
 The synthetic rate card uses Azure OpenAI Global Standard list prices in USD (GPT-6.2 Sol,
@@ -111,8 +116,8 @@ new capability is **off or dry-run by default**.
 | Gap | What's in place | Switched on by |
 |---|---|---|
 | Goals | `goals.toml`: owner, budget, quality bar and allowed actions per application. A bad edit falls back to the built-in defaults (notify and open_ticket only). | Editing `goals.toml` through a PR |
-| Acting | The agent can only `propose_change`. Actions are tiered in `finops/actions.py`: `notify` and `open_ticket` run automatically; budget, model and deployment changes need a named person to approve the exact proposal (bound to its payload hash); purchases are never proposed. | Approving a proposal |
-| Applying | `python -m finops.executor` runs approved proposals: dry run unless `ACTIONS_ENABLED=true`, once per operation key, at most `max_actions_per_day`, receipt written before each change (a crash leaves it `unknown`, never retried). Azure changes have no live handler yet: they're planned, and a person applies them and runs `mark-applied`. | `ACTIONS_ENABLED=true` |
+| Acting | The agent can only `propose_change`, and every proposal waits for a named approver (`[policy] approvers` in `goals.toml`), bound to its payload hash. `notify` and `open_ticket` are messages to the owner; budget, model and deployment changes are recommendations; purchases are never proposed. | An approver approving a proposal |
+| Applying | `python -m finops.executor` delivers approved messages only: dry run unless `ACTIONS_ENABLED=true`, once per operation key, at most `max_actions_per_day`, receipt written before each one. It never applies a budget, model or deployment change: a person makes it by hand and runs `mark-applied`. | `ACTIONS_ENABLED=true` |
 | Follow-up | `follow_up_days` after a change with an expected saving is applied, the watch compares daily cost before and after: confirmed, partial, regressed (finding flagged, consider the rollback) or no data. | Automatic once a change is applied |
 | Delivery | One Adaptive Card per run to a Teams channel through a Workflows webhook; otherwise written to `$FINOPS_DATA/outbox/`. | `NOTIFY_ENABLED=true` and `TEAMS_WEBHOOK_URL` (from Key Vault) |
 | Events | `python -m finops.events` runs a focused review from an Azure budget alert body (action group → Logic App → Container Apps job, body in `FINOPS_EVENT_JSON`). Cost anomaly alerts are email only, so anomalies stay with the daily watch. | Wiring a budget to an action group |
@@ -121,7 +126,7 @@ Reviewing proposals (people only; the agent has no tool for this):
 
     python -m finops.proposals list --status proposed
     python -m finops.proposals show <id>
-    python -m finops.proposals approve <id> --by "Name" --hash <first 12+ characters of payload_hash>
+    python -m finops.proposals approve <id> --by "<approver>" --hash <first 12+ characters of payload_hash>
     python -m finops.proposals reject <id> --by "Name" --note "why"
     python -m finops.proposals mark-applied <id> --by "Name" --on YYYY-MM-DD
 
@@ -232,3 +237,17 @@ mobile numbers give 56.2% and toll-free 10.4%.
   family from the agent), signed in with Entra ID: set `FINOPS_JUDGE_ENDPOINT` and `FINOPS_JUDGE_DEPLOYMENT`.
   A case needs 0.8 or more. Calibrate the judge against human-scored runs before gating on it.
 - In CI, set the repository variables `EVAL_TRIALS` (for example 3) and, optionally, the two judge variables.
+
+### Advisory-only restrictions
+
+The agent reports and recommends; people approve, choose, deploy and budget. Each rule is enforced in code
+or CI, not only in the prompt, and `tests/test_restrictions.py` checks it.
+
+| Rule | How it's enforced |
+|---|---|
+| Scope: reports, model recommendations, budgeting, project planning, documentation, AI infrastructure recommendations | System prompt scope list; anything else is declined in one sentence. Eval cases `scope-01`, `scope-02` and `infra-01` |
+| No automatic approval | There is no automatic tier in `finops/actions.py`. Every proposal is recorded as `proposed`. Only people named in `goals.toml` `[policy] approvers` can approve (CLI only; the agent has no approve tool), and the executor holds any approval not made by a named approver |
+| No automatic model selection | `switch_model` is a recommendation: the executor never applies it. The agent recommends with `recommend_model` and the person chooses |
+| No automatic deployment | Staging and production deploy only from a manual run of `pipeline.yml` on main with a `target`. Add required reviewers to both GitHub environments |
+| No automatic budgeting | `budget_plan` only suggests. `set_budget_alert` is a recommendation an approver approves and a person sets by hand |
+| Infrastructure advice grounded in the frameworks | `framework_guidance` returns FinOps Foundation (FinOps for AI) and Microsoft (Foundry, Well-Architected) practices with their sources; the agent cites them and prices them with the cost tools |

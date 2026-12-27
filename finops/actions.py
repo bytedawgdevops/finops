@@ -1,38 +1,43 @@
 """Step 19: the catalogue of changes the agent may propose, and who has to say yes.
 
-Tiers:
-  auto      - low risk and reversible: approved by policy and run by the executor without a person.
-  approval  - a named person must approve the exact proposal (bound to its payload hash) first.
-  human     - never proposed by the agent; people do these themselves (purchases and commitments).
+Advisory only: the agent reports and recommends. Nothing is approved automatically.
 
-`params` lists the fields a proposal must carry. The executor only runs actions listed here.
+Tiers:
+  approval   - a named approver (goals.toml [policy] approvers) must approve the exact proposal, bound to
+               its payload hash, before the executor delivers it. Only messages to the owner.
+  recommend  - a recommendation for an Azure change (budgets, models, deployment types). An approver can
+               approve it, but the executor never applies it: a person makes the change by hand and records
+               it with mark_applied.
+  human      - never proposed by the agent; people do these themselves (purchases and commitments).
+
+There is no automatic tier. `params` lists the fields a proposal must carry.
 """
 
 from __future__ import annotations
 
 ACTIONS: dict[str, dict] = {
     "notify": {
-        "tier": "auto",
+        "tier": "approval",
         "params": {"message"},
         "about": "Send a message to the application's owner.",
     },
     "open_ticket": {
-        "tier": "auto",
+        "tier": "approval",
         "params": {"title", "body"},
         "about": "Open a work item for the owning team.",
     },
     "set_budget_alert": {
-        "tier": "approval",
+        "tier": "recommend",
         "params": {"scope_type", "scope", "amount", "thresholds"},
         "about": "Create or change an Azure budget and its alert thresholds (percent of amount).",
     },
     "switch_model": {
-        "tier": "approval",
+        "tier": "recommend",
         "params": {"from_model", "to_model"},
         "about": "Move the application to another approved model. Needs a passing eval result first.",
     },
     "change_deployment_tier": {
-        "tier": "approval",
+        "tier": "recommend",
         "params": {"resource_id", "from_tier", "to_tier"},
         "about": "Change a deployment's type or size (for example provisioned to pay-as-you-go).",
     },
@@ -42,6 +47,10 @@ ACTIONS: dict[str, dict] = {
         "about": "Buy a reservation, PTU commitment or prepaid plan. People make purchases, not the agent.",
     },
 }
+
+
+TIERS = ("approval", "recommend", "human")  # no automatic tier, by design
+APPLIED_BY_PEOPLE = frozenset(a for a, spec in ACTIONS.items() if spec["tier"] in ("recommend", "human"))
 
 
 def tier(action: str) -> str | None:

@@ -15,6 +15,7 @@ import uuid
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
+from finops import goals
 from finops import tools as t
 
 OUT = Path(os.getenv("FINOPS_DATA", Path(__file__).resolve().parent.parent / "data")) / "digests"
@@ -78,6 +79,8 @@ def decide(did: str, approved: bool, by: str, reason: str = "") -> dict:
     rec = _load(did)
     if rec["status"] != "pending":
         raise SystemExit(f"digest {did} is {rec['status']}, not pending")
+    if approved and not goals.is_approver(by):
+        raise SystemExit(f"{by!r} is not an approver; approvers are listed in goals.toml [policy] approvers")
     rec.update(
         status="approved" if approved else "rejected",
         decided_by=by,

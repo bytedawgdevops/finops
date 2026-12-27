@@ -2,11 +2,19 @@
 # The agent reads this file (get_goals); it can't change it. Edit it through a pull request.
 # Applications not listed here use [defaults]. Amounts are in the currency of the cost data.
 #
+# The agent is advisory: it reports and recommends. Nothing is approved automatically.
+#
 # allowed_actions (see finops/actions.py):
-#   notify, open_ticket          - automatic: run without approval
+#   notify, open_ticket          - a message to the owner; delivered only after an approver approves it
 #   set_budget_alert, switch_model, change_deployment_tier
-#                                - need a person's approval before the executor runs them
+#                                - recommendations only: an approver approves, then a person makes the
+#                                  change by hand. The agent and the executor never change Azure.
 #   Purchases (reservations, PTU commitments, Copilot Credit plans) are never proposed: people buy.
+
+[policy]
+# Only these people can approve a proposal (python -m finops.proposals approve ... --by <name>).
+# Change the list through a pull request. An empty list means nothing can be approved.
+approvers = ["bytedawgdevops"]
 
 [defaults]
 owner = "finops-team"

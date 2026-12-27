@@ -21,7 +21,9 @@ def test_pending_digest_is_never_sent():
 
 def test_approved_digest_is_sent_exactly_once():
     rec = digest.draft("2026-11-24", "2026-11-30")
-    digest.decide(rec["id"], approved=True, by="Test Owner")
+    with pytest.raises(SystemExit, match="not an approver"):
+        digest.decide(rec["id"], approved=True, by="Test Owner")
+    digest.decide(rec["id"], approved=True, by="bytedawgdevops")
     first = digest.send(rec["id"])["sent"]
     assert digest.send(rec["id"])["sent"] == first
 
@@ -58,6 +60,6 @@ def test_mcp_server_lists_and_calls_tools():
             return names, res
 
     names, res = asyncio.run(run())
-    assert len(names) == 17 and {"get_spend", "daily_spend"} <= names
+    assert len(names) == 18 and {"get_spend", "daily_spend"} <= names
     assert not res.is_error
     assert json.loads(res.content[0].text)["status"] == "ok"

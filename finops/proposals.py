@@ -274,7 +274,6 @@ def propose_change(
     }
     h = payload_hash(p)
     pid = f"p-{key[:10]}-{_now():%Y%m%d%H%M%S}"
-    auto = spec["tier"] == "auto"
     c.execute(
         "INSERT INTO proposals VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)",
         [
@@ -291,13 +290,11 @@ def propose_change(
             currency,
             finding_id,
             h,
-            "approved" if auto else "proposed",
+            "proposed",  # never approved here: every proposal waits for a named approver
             _now(),
             run_id,
         ],
     )
-    if auto:
-        c.execute("INSERT INTO decisions VALUES (?, 'approve', 'policy:auto', ?, 'auto tier', ?)", [pid, h, _now()])
     c.close()
     return {
         "status": "ok",
@@ -305,8 +302,12 @@ def propose_change(
             "proposal_id": pid,
             "outcome": "new",
             "tier": spec["tier"],
-            "proposal_status": "approved" if auto else "proposed",
-            "next": "runs automatically" if auto else "waits for a person to approve",
+            "proposal_status": "proposed",
+            "next": (
+                "waits for an approver; after approval a person applies it by hand"
+                if spec["tier"] == "recommend"
+                else "waits for an approver"
+            ),
         },
     }
 
@@ -342,6 +343,8 @@ def decide(proposal_id: str, decision: str, by: str, hash_prefix: str | None = N
         return _err("decision must be approve or reject")
     if not str(by).strip() or str(by).startswith("policy:"):
         return _err("by must name the person deciding")
+    if decision == "approve" and not goals.is_approver(by):
+        return _err(f"{str(by).strip()!r} is not an approver; approvers are listed in goals.toml [policy] approvers")
     c = con()
     p = get(proposal_id, c)
     if p is None:
@@ -367,6 +370,16 @@ def decide(proposal_id: str, decision: str, by: str, hash_prefix: str | None = N
     )
     c.close()
     return {"status": "ok", "data": {"proposal_id": proposal_id, "proposal_status": new}}
+
+
+def approver(proposal_id: str, c) -> str | None:
+    """Who gave the latest approval, or None."""
+    r = c.execute(
+        "SELECT decided_by FROM decisions WHERE proposal_id = ? AND decision = 'approve' "
+        "ORDER BY decided_at DESC LIMIT 1",
+        [proposal_id],
+    ).fetchone()
+    return r[0] if r else None
 
 
 def approval_hash(proposal_id: str, c) -> str | None:

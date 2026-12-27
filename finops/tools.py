@@ -11,6 +11,8 @@ from pathlib import Path
 
 import duckdb
 
+from finops.guidance import framework_guidance  # listed in TOOLS
+
 DB = Path(os.getenv("FINOPS_DATA", Path(__file__).resolve().parent.parent / "data")) / "finops.duckdb"
 GROUPS = {"team", "application", "model", "deployment_type", "resource_id"}
 UTIL_TARGET = 0.75  # FinOps Foundation example target for dedicated capacity peak
@@ -2083,4 +2085,5 @@ TOOLS = [
     agent_loop_cost,
     traffic_profile,
     voice_call_cost,
+    framework_guidance,
 ]

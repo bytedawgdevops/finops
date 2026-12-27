@@ -1,4 +1,6 @@
-# DevSecOps pipeline: checks on every PR and push; build, sign and deploy only from main.
+# DevSecOps pipeline: checks on every PR and push; build and sign on main. Nothing deploys automatically:
+# staging and production deploy only when a person starts this workflow by hand (Run workflow, target),
+# and each environment should have required reviewers so a person approves the deployment itself.
 name: pipeline
 
 on:
@@ -6,6 +8,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      target:
+        description: "Deploy to (none just runs the checks)"
+        type: choice
+        options: [none, staging, production]
+        default: none
 
 permissions: {}  # every job asks for exactly what it needs
 
@@ -167,7 +175,7 @@ jobs:
 
   # ---------- Release: main branch only ----------
   publish:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     needs: [lint, test, sast, dependencies, secrets, workflow-security, container]
     permissions:
@@ -217,12 +225,14 @@ jobs:
         run: cosign sign --yes "${IMAGE}@${DIGEST}"
       - name: Note when deployment is not configured
         if: vars.DEPLOY_ENABLED != 'true'
-        run: echo "::notice::Image published and signed. Deploy skipped - finish guide step 11f, then set repository variable DEPLOY_ENABLED=true."
+        run: echo "::notice::Image published and signed. Deploy skipped - finish guide step 11f, then set repository variable DEPLOY_ENABLED=true and run this workflow by hand with a target."
 
   deploy-staging:
-    # Deploys only once Azure is configured (guide step 11f) and the repository-level variable
-    # DEPLOY_ENABLED is "true". Job-level conditions can't read environment-scoped variables.
-    if: vars.DEPLOY_ENABLED == 'true'
+    # Manual only: a person runs the workflow from main with target staging or production. Also needs Azure
+    # configured (guide step 11f) and DEPLOY_ENABLED=true. Add required reviewers to the staging environment.
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      (inputs.target == 'staging' || inputs.target == 'production') && vars.DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     needs: publish
     environment: staging
@@ -306,6 +316,11 @@ jobs:
           fi
 
   deploy-production:
+    # Manual only: target production, after staging passes in the same run, then the production
+    # environment's required reviewers approve.
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      inputs.target == 'production' && vars.DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     needs: [publish, deploy-staging]
     environment: production # add required reviewers to this environment in repo settings
