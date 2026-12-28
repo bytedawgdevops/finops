@@ -36,9 +36,8 @@ def approve(pid, by=APPROVER):
 def test_no_automatic_tier():
     assert actions.TIERS == ("approval", "recommend", "human")
     assert {a["tier"] for a in actions.ACTIONS.values()} <= set(actions.TIERS)
-    assert actions.APPLIED_BY_PEOPLE == {
-        "set_budget_alert", "switch_model", "change_deployment_tier", "purchase_reservation",
-    }  # fmt: skip
+    assert actions.APPLIED_BY_PEOPLE == {"set_budget_alert", "change_deployment_tier", "purchase_reservation"}
+    assert actions.tier("switch_model") == "approval"  # runs only after a named approver approves
 
 
 def test_every_proposal_waits_for_an_approver():
@@ -89,7 +88,7 @@ def test_executor_ignores_policy_approvals(monkeypatch):
     assert r["held"] == [pid] and sent == [] and proposals.get(pid)["status"] == "needs_review"
 
 
-# --- no automatic model selection, budgets or Azure changes ---------------------------------------------
+# --- no automatic budgets or Azure changes ---------------------------------------------
 def test_recommendations_are_never_applied(monkeypatch):
     monkeypatch.setenv("ACTIONS_ENABLED", "true")
     sent = []
@@ -121,7 +120,8 @@ def test_prompt_states_scope_and_limits():
         "FinOps Foundation",
         "outside what you do",
         "approve anything",
-        "select, switch or deploy a model",
+        "select or switch a model on your own",
+        "Only after a named approver approves",
         "deploy to staging or production",
         "set or approve a budget",
     ):

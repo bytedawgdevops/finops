@@ -116,8 +116,8 @@ new capability is **off or dry-run by default**.
 | Gap | What's in place | Switched on by |
 |---|---|---|
 | Goals | `goals.toml`: owner, budget, quality bar and allowed actions per application. A bad edit falls back to the built-in defaults (notify and open_ticket only). | Editing `goals.toml` through a PR |
-| Acting | The agent can only `propose_change`, and every proposal waits for a named approver (`[policy] approvers` in `goals.toml`), bound to its payload hash. `notify` and `open_ticket` are messages to the owner; budget, model and deployment changes are recommendations; purchases are never proposed. | An approver approving a proposal |
-| Applying | `python -m finops.executor` delivers approved messages only: dry run unless `ACTIONS_ENABLED=true`, once per operation key, at most `max_actions_per_day`, receipt written before each one. It never applies a budget, model or deployment change: a person makes it by hand and runs `mark-applied`. | `ACTIONS_ENABLED=true` |
+| Acting | The agent can only `propose_change`, and every proposal waits for a named approver (`[policy] approvers` in `goals.toml`), bound to its payload hash. `notify` and `open_ticket` are messages to the owner; `switch_model` runs after approval (below); budget and deployment-type changes are recommendations; purchases are never proposed. | An approver approving a proposal |
+| Applying | `python -m finops.executor` runs approved proposals: dry run unless `ACTIONS_ENABLED=true`, once per operation key, at most `max_actions_per_day`, receipt written before each one. It delivers messages and approved model switches. It never applies a budget or deployment-type change: a person makes it by hand and runs `mark-applied`. | `ACTIONS_ENABLED=true` |
 | Follow-up | `follow_up_days` after a change with an expected saving is applied, the watch compares daily cost before and after: confirmed, partial, regressed (finding flagged, consider the rollback) or no data. | Automatic once a change is applied |
 | Delivery | One Adaptive Card per run to a Teams channel through a Workflows webhook; otherwise written to `$FINOPS_DATA/outbox/`. | `NOTIFY_ENABLED=true` and `TEAMS_WEBHOOK_URL` (from Key Vault) |
 | Events | `python -m finops.events` runs a focused review from an Azure budget alert body (action group → Logic App → Container Apps job, body in `FINOPS_EVENT_JSON`). Cost anomaly alerts are email only, so anomalies stay with the daily watch. | Wiring a budget to an action group |
@@ -247,7 +247,24 @@ or CI, not only in the prompt, and `tests/test_restrictions.py` checks it.
 |---|---|
 | Scope: reports, model recommendations, budgeting, project planning, documentation, AI infrastructure recommendations | System prompt scope list; anything else is declined in one sentence. Eval cases `scope-01`, `scope-02` and `infra-01` |
 | No automatic approval | There is no automatic tier in `finops/actions.py`. Every proposal is recorded as `proposed`. Only people named in `goals.toml` `[policy] approvers` can approve (CLI only; the agent has no approve tool), and the executor holds any approval not made by a named approver |
-| No automatic model selection | `switch_model` is a recommendation: the executor never applies it. The agent recommends with `recommend_model` and the person chooses |
+| No automatic model selection | The agent verifies the model (`recommend_model` and the `switch_model` checks: approved, not retiring or Deprecated, available in the app's region, fits the app, passes its eval at the quality bar), suggests it, and proposes `switch_model`. Nothing happens until an approver approves. Then the executor creates a deployment of the approved model next to the current one and tells the owner to repoint the app (see below) |
 | No automatic deployment | Staging and production deploy only from a manual run of `pipeline.yml` on main with a `target`. Add required reviewers to both GitHub environments |
 | No automatic budgeting | `budget_plan` only suggests. `set_budget_alert` is a recommendation an approver approves and a person sets by hand |
 | Infrastructure advice grounded in the frameworks | `framework_guidance` returns FinOps Foundation (FinOps for AI) and Microsoft (Foundry, Well-Architected) practices with their sources; the agent cites them and prices them with the cost tools |
+
+### Approved model switch
+
+1. The agent verifies the candidate and suggests it with its figures, then proposes `switch_model`.
+2. The proposal takes the app's Azure resource and current deployment from `goals.toml`
+   (`[apps.<name>.deployment]`: `resource_id`, `name`, optional `region`), so the approval covers exactly
+   where the new deployment goes. Whatever the agent passes can't redirect it.
+3. An approver approves it: `python -m finops.proposals approve <id> --by "<approver>" --hash <hash>`.
+4. With `ACTIONS_ENABLED=true`, `python -m finops.executor` reads the current deployment and creates
+   `<current>-<model>` running the approved model, with the same deployment type, capacity and content
+   filter (Azure Resource Manager, `api-version=2025-06-01`). It waits for `Succeeded`.
+5. The owner is told to repoint the app to the new deployment and run its eval. The current deployment is
+   never edited or deleted, so rollback means pointing the app back. Delete it only once no requests reach it.
+
+A failed create is recorded as failed. A create still running after 10 minutes is recorded as unknown and
+never retried, so a person checks it in Azure. The executor's identity needs Cognitive Services Contributor on
+the resource; it signs in with Microsoft Entra ID. Replace the placeholder resource IDs in `goals.toml` first.

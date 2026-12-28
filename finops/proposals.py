@@ -27,7 +27,7 @@ from pathlib import Path
 
 import duckdb
 
-from finops import goals
+from finops import azure_deploy, goals
 from finops.actions import ACTIONS
 
 MAX_TEXT = 600
@@ -175,7 +175,15 @@ def _eval_check(application: str, params: dict, app_goals: dict) -> str | None:
     tc.close()
     if model is None:
         return f"{params['to_model']} is not in the model catalog"
-    excluded = tools._exclusions(model, req[:3] if req else None, None, date.today())
+    target = app_goals.get("deployment")
+    if why := azure_deploy.target_problem(target):
+        return why
+    tc = tools._con()
+    lc = tools._lifecycle(tc, params["to_model"])
+    tc.close()
+    if lc and lc["lifecycle"] == "Deprecated":
+        return f"{params['to_model']} is Deprecated: new deployments aren't allowed for new customers"
+    excluded = tools._exclusions(model, req[:3] if req else None, target.get("region"), date.today())
     if excluded:
         return f"{params['to_model']} can't be proposed: {'; '.join(excluded)}"
     # The stricter of the goal and the recorded quality bar applies; goals can raise the bar, never lower it.
@@ -238,6 +246,14 @@ def propose_change(
         why = _eval_check(application, params, app_goals)
         if why:
             return _err(why)
+        # The approval covers exactly where the new deployment goes, so it is part of the hashed payload.
+        target = app_goals["deployment"]
+        params = {
+            **params,
+            "resource_id": target["resource_id"],
+            "current_deployment": target["name"],
+            "new_deployment": azure_deploy.new_deployment_name(target["name"], params["to_model"]),
+        }
 
     key = operation_key(action, application, params)
     c = con()

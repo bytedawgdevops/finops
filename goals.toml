@@ -6,9 +6,12 @@
 #
 # allowed_actions (see finops/actions.py):
 #   notify, open_ticket          - a message to the owner; delivered only after an approver approves it
-#   set_budget_alert, switch_model, change_deployment_tier
+#   switch_model                 - after an approver approves, the executor creates a deployment of the
+#                                  approved model next to the app's current one (set [apps.<name>.deployment]),
+#                                  and the owner repoints the app. The current deployment is never changed.
+#   set_budget_alert, change_deployment_tier
 #                                - recommendations only: an approver approves, then a person makes the
-#                                  change by hand. The agent and the executor never change Azure.
+#                                  change by hand.
 #   Purchases (reservations, PTU commitments, Copilot Credit plans) are never proposed: people buy.
 
 [policy]
@@ -28,9 +31,19 @@ monthly_budget = 1500.0
 min_eval_pass_rate = 0.92   # never switch to a model scoring below this on the app's eval set
 allowed_actions = ["notify", "open_ticket", "set_budget_alert", "switch_model"]
 
+# Where an approved switch_model creates the new deployment. Placeholder IDs for the synthetic data:
+# replace with the app's real Azure OpenAI / Foundry resource and deployment before ACTIONS_ENABLED=true.
+[apps.triage-assistant.deployment]
+resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-ai-sample/providers/Microsoft.CognitiveServices/accounts/aoai-sample"
+name = "triage-chat"
+
 [apps.doc-summariser]
 owner = "records"
 allowed_actions = ["notify", "open_ticket", "set_budget_alert", "switch_model"]
+
+[apps.doc-summariser.deployment]
+resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-ai-sample/providers/Microsoft.CognitiveServices/accounts/aoai-sample"
+name = "doc-summary"
 
 [apps.search-assist]
 owner = "digital"

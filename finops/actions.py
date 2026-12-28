@@ -4,10 +4,11 @@ Advisory only: the agent reports and recommends. Nothing is approved automatical
 
 Tiers:
   approval   - a named approver (goals.toml [policy] approvers) must approve the exact proposal, bound to
-               its payload hash, before the executor delivers it. Only messages to the owner.
-  recommend  - a recommendation for an Azure change (budgets, models, deployment types). An approver can
-               approve it, but the executor never applies it: a person makes the change by hand and records
-               it with mark_applied.
+               its payload hash, before the executor runs it: messages to the owner, and switch_model, which
+               creates a deployment of the approved model next to the current one (the owner repoints the app).
+  recommend  - a recommendation for an Azure change (budgets, deployment types). An approver can approve it,
+               but the executor never applies it: a person makes the change by hand and records it with
+               mark_applied.
   human      - never proposed by the agent; people do these themselves (purchases and commitments).
 
 There is no automatic tier. `params` lists the fields a proposal must carry.
@@ -32,9 +33,11 @@ ACTIONS: dict[str, dict] = {
         "about": "Create or change an Azure budget and its alert thresholds (percent of amount).",
     },
     "switch_model": {
-        "tier": "recommend",
+        "tier": "approval",
         "params": {"from_model", "to_model"},
-        "about": "Move the application to another approved model. Needs a passing eval result first.",
+        "about": "Move the application to another approved model. Needs a passing eval result first. After "
+        "approval the executor creates a deployment of the new model next to the current one; the app owner "
+        "repoints the app, and the current deployment stays for rollback.",
     },
     "change_deployment_tier": {
         "tier": "recommend",

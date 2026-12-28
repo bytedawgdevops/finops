@@ -12,6 +12,7 @@ import tomllib
 from pathlib import Path
 
 from finops.actions import ACTIONS
+from finops.azure_deploy import target_problem
 
 BUILT_IN = {
     "owner": "finops-team",
@@ -19,7 +20,9 @@ BUILT_IN = {
     "follow_up_days": 7,
     "max_actions_per_day": 5,
 }
-APP_FIELDS = {"owner", "monthly_budget", "min_eval_pass_rate", "allowed_actions", "follow_up_days", "notes"}
+APP_FIELDS = {
+    "owner", "monthly_budget", "min_eval_pass_rate", "allowed_actions", "follow_up_days", "notes", "deployment",
+}  # fmt: skip
 
 
 def path() -> Path | None:
@@ -73,6 +76,11 @@ def problems(doc: dict) -> list[str]:
         budget = sec.get("monthly_budget")
         if budget is not None and not (isinstance(budget, int | float) and budget > 0):
             out.append(f"{name}: monthly_budget must be above zero")
+        if "deployment" in sec:
+            if name == "defaults":
+                out.append("defaults: deployment belongs to an application")
+            elif why := target_problem(sec["deployment"]):
+                out.append(f"{name}: {why}")
     return out
 
 

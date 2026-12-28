@@ -8,9 +8,11 @@ Safety rules, all enforced here:
   - One operation key runs once: a receipt is written *before* the change, so a crash leaves "started",
     which the next run marks "unknown" for a person to reconcile. Unknown results are never retried.
   - At most max_actions_per_day (goals.toml) applied per day.
-  - Advisory only: Azure changes (budgets, models, deployment types) are recommendations. The executor never
-    applies them, even approved and with ACTIONS_ENABLED=true; it writes the plan and a person makes the
-    change by hand (proposals mark-applied). Only messages to the owner can be delivered.
+  - Budgets and deployment types are recommendations: the executor never applies them, even approved and
+    with ACTIONS_ENABLED=true; it writes the plan and a person makes the change by hand (mark-applied).
+  - switch_model, once a named approver approves it, creates a deployment of the approved model next to the
+    current one (finops/azure_deploy.py) and tells the owner to repoint the app. It never edits or deletes
+    the current deployment. Messages to the owner are the only other live action.
 
 Run:  python -m finops.executor        (after each watch run, or on its own schedule)
 """
@@ -22,10 +24,10 @@ import os
 import sys
 from datetime import date
 
-from finops import goals, notify, proposals
+from finops import azure_deploy, goals, notify, proposals
 from finops.actions import APPLIED_BY_PEOPLE
 
-LIVE_HANDLERS = frozenset({"notify", "open_ticket"})  # messages only; nothing here changes Azure
+LIVE_HANDLERS = frozenset({"notify", "open_ticket", "switch_model"})  # switch_model: new deployment only
 if LIVE_HANDLERS & APPLIED_BY_PEOPLE:  # a real check, not an assert: it must survive python -O
     raise RuntimeError("recommend-only actions must never get a live handler")
 
@@ -45,18 +47,56 @@ def plan(p: dict) -> dict:
             f"PUT budget for {prm['scope_type']} {prm['scope']}: amount {prm['amount']}, "
             f"alerts at {prm['thresholds']}% (Microsoft.Consumption/budgets)"
         ),
-        "switch_model": lambda: f"Point {p['application']} from {prm['from_model']} to {prm['to_model']}",
+        "switch_model": lambda: (
+            f"Create deployment {prm['new_deployment']} running {prm['to_model']} on {prm['resource_id']}, "
+            f"copying {prm['current_deployment']} ({prm['from_model']}); then {owner} repoints "
+            f"{p['application']} to it. {prm['current_deployment']} is kept for rollback"
+        ),
         "change_deployment_tier": lambda: f"Change {prm['resource_id']} from {prm['from_tier']} to {prm['to_tier']}",
     }
     step = steps[a]() if a in steps else "no plan"
     return {"action": a, "application": p["application"], "step": step, "rollback": p["rollback"]}
 
 
-def _apply(p: dict, send=notify.send) -> tuple[str, dict]:
+def _switch(p: dict, owner: str, send, session=None) -> tuple[str, dict]:
+    """Approved switch_model: create the new deployment, then tell the owner to repoint the app."""
+    from finops import tools
+
+    prm = p["params"]
+    tc = tools._con()
+    lc = tools._lifecycle(tc, prm["to_model"])
+    tc.close()
+    r = azure_deploy.create_switch_deployment(
+        prm["resource_id"],
+        prm["current_deployment"],
+        prm["new_deployment"],
+        prm["to_model"],
+        (lc or {}).get("version"),
+        session=session,
+    )
+    if r["status"] != "ok":
+        return ("unknown" if r["status"] == "unknown" else "failed"), r
+    send(
+        f"Approved model switch ready: {p['application']}",
+        [
+            f"Deployment {prm['new_deployment']} now runs {prm['to_model']}.",
+            f"Repoint {p['application']} from {prm['current_deployment']} to {prm['new_deployment']} in its "
+            "settings, run its eval, then watch quality and cost.",
+            f"{prm['current_deployment']} ({prm['from_model']}) is unchanged; to roll back, point the app back to it. "
+            "Delete it only once no requests reach it.",
+        ],
+        {"Owner": owner, "Proposal": p["proposal_id"]},
+    )
+    return "applied", r
+
+
+def _apply(p: dict, send=notify.send, session=None) -> tuple[str, dict]:
     """Do the change. Returns (status, detail). Only LIVE_HANDLERS reach the outside world."""
     if p["action"] in APPLIED_BY_PEOPLE or p["action"] not in LIVE_HANDLERS:
         return "skipped", {"reason": f"{p['action']} is a recommendation; a person applies it by hand using the plan"}
     owner = goals.for_app(p["application"])["owner"]
+    if p["action"] == "switch_model":
+        return _switch(p, owner, send, session)
     if p["action"] == "notify":
         r = send(
             f"FinOps: {p['application']}", [p["params"]["message"]], {"Owner": owner, "Proposal": p["proposal_id"]}
@@ -71,7 +111,7 @@ def _today() -> date:
     return date.today()
 
 
-def run(send=notify.send) -> dict:
+def run(send=notify.send, session=None) -> dict:
     live = enabled()
     mode = "live" if live else "dry_run"
     g = goals.load()
@@ -129,7 +169,7 @@ def run(send=notify.send) -> dict:
         )
         used += 1
         try:
-            status, result = _apply(p, send)
+            status, result = _apply(p, send, session)
         except Exception as e:  # noqa: BLE001 - record and carry on with the next proposal
             status, result = "unknown", {"error": type(e).__name__}
         c.execute(

@@ -468,12 +468,16 @@ def test_needs_review_can_be_rejected_but_not_approved():
 
 def test_goals_can_raise_the_quality_bar_but_not_lower_it(tmp_path, monkeypatch):
     g = tmp_path / "goals.toml"
-    g.write_text('[apps.triage-assistant]\nallowed_actions = ["switch_model"]\nmin_eval_pass_rate = 0.80\n')
+    dep = (
+        '\n[apps.triage-assistant.deployment]\nresource_id = "/subscriptions/00000000-0000-0000-0000-000000000000'
+        '/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/aoai-x"\nname = "triage-chat"\n'
+    )
+    g.write_text('[apps.triage-assistant]\nallowed_actions = ["switch_model"]\nmin_eval_pass_rate = 0.80\n' + dep)
     monkeypatch.setenv("FINOPS_GOALS", str(g))
     low = {"from_model": "gpt-6.2-sol", "to_model": "gpt-6-luna"}  # scored 0.81; recorded bar is 0.92
     r = proposals.propose_change("switch_model", "triage-assistant", low, **NOTE)
     assert r["status"] == "error" and "0.92" in r["message"]
-    g.write_text('[apps.triage-assistant]\nallowed_actions = ["switch_model"]\nmin_eval_pass_rate = 0.95\n')
+    g.write_text('[apps.triage-assistant]\nallowed_actions = ["switch_model"]\nmin_eval_pass_rate = 0.95\n' + dep)
     mid = {"from_model": "gpt-6.2-sol", "to_model": "gpt-6.1-terra"}  # scored 0.94: passes 0.92, not 0.95
     assert proposals.propose_change("switch_model", "triage-assistant", mid, **NOTE)["status"] == "error"
 
