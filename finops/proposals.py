@@ -27,7 +27,7 @@ from pathlib import Path
 
 import duckdb
 
-from finops import goals
+from finops import azure_deploy, goals
 from finops.actions import ACTIONS
 
 MAX_TEXT = 600
@@ -175,7 +175,15 @@ def _eval_check(application: str, params: dict, app_goals: dict) -> str | None:
     tc.close()
     if model is None:
         return f"{params['to_model']} is not in the model catalog"
-    excluded = tools._exclusions(model, req[:3] if req else None, None, date.today())
+    target = app_goals.get("deployment")
+    if why := azure_deploy.target_problem(target):
+        return why
+    tc = tools._con()
+    lc = tools._lifecycle(tc, params["to_model"])
+    tc.close()
+    if lc and lc["lifecycle"] == "Deprecated":
+        return f"{params['to_model']} is Deprecated: new deployments aren't allowed for new customers"
+    excluded = tools._exclusions(model, req[:3] if req else None, target.get("region"), date.today())
     if excluded:
         return f"{params['to_model']} can't be proposed: {'; '.join(excluded)}"
     # The stricter of the goal and the recorded quality bar applies; goals can raise the bar, never lower it.
@@ -238,6 +246,14 @@ def propose_change(
         why = _eval_check(application, params, app_goals)
         if why:
             return _err(why)
+        # The approval covers exactly where the new deployment goes, so it is part of the hashed payload.
+        target = app_goals["deployment"]
+        params = {
+            **params,
+            "resource_id": target["resource_id"],
+            "current_deployment": target["name"],
+            "new_deployment": azure_deploy.new_deployment_name(target["name"], params["to_model"]),
+        }
 
     key = operation_key(action, application, params)
     c = con()
@@ -274,7 +290,6 @@ def propose_change(
     }
     h = payload_hash(p)
     pid = f"p-{key[:10]}-{_now():%Y%m%d%H%M%S}"
-    auto = spec["tier"] == "auto"
     c.execute(
         "INSERT INTO proposals VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)",
         [
@@ -291,13 +306,11 @@ def propose_change(
             currency,
             finding_id,
             h,
-            "approved" if auto else "proposed",
+            "proposed",  # never approved here: every proposal waits for a named approver
             _now(),
             run_id,
         ],
     )
-    if auto:
-        c.execute("INSERT INTO decisions VALUES (?, 'approve', 'policy:auto', ?, 'auto tier', ?)", [pid, h, _now()])
     c.close()
     return {
         "status": "ok",
@@ -305,8 +318,12 @@ def propose_change(
             "proposal_id": pid,
             "outcome": "new",
             "tier": spec["tier"],
-            "proposal_status": "approved" if auto else "proposed",
-            "next": "runs automatically" if auto else "waits for a person to approve",
+            "proposal_status": "proposed",
+            "next": (
+                "waits for an approver; after approval a person applies it by hand"
+                if spec["tier"] == "recommend"
+                else "waits for an approver"
+            ),
         },
     }
 
@@ -342,6 +359,8 @@ def decide(proposal_id: str, decision: str, by: str, hash_prefix: str | None = N
         return _err("decision must be approve or reject")
     if not str(by).strip() or str(by).startswith("policy:"):
         return _err("by must name the person deciding")
+    if decision == "approve" and not goals.is_approver(by):
+        return _err(f"{str(by).strip()!r} is not an approver; approvers are listed in goals.toml [policy] approvers")
     c = con()
     p = get(proposal_id, c)
     if p is None:
@@ -367,6 +386,16 @@ def decide(proposal_id: str, decision: str, by: str, hash_prefix: str | None = N
     )
     c.close()
     return {"status": "ok", "data": {"proposal_id": proposal_id, "proposal_status": new}}
+
+
+def approver(proposal_id: str, c) -> str | None:
+    """Who gave the latest approval, or None."""
+    r = c.execute(
+        "SELECT decided_by FROM decisions WHERE proposal_id = ? AND decision = 'approve' "
+        "ORDER BY decided_at DESC LIMIT 1",
+        [proposal_id],
+    ).fetchone()
+    return r[0] if r else None
 
 
 def approval_hash(proposal_id: str, c) -> str | None:
