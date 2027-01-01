@@ -364,6 +364,14 @@ def voice_call_cost(
 
 
 @server.tool(annotations=RO)
+def focus_ai_breakdown(start: str, end: str, application: str | None = None) -> dict:
+    """AI cost and tokens by model from FOCUS 1.5 billing data: input and output tokens, prompt-cache reads
+    and writes, cache hit rate, and cost by principal ID. Returns partial when the billing data has no
+    FOCUS 1.5 AI columns (Azure exports FOCUS 1.2-preview today)."""
+    return tools.focus_ai_breakdown(start, end, application)
+
+
+@server.tool(annotations=RO)
 def framework_guidance(topic: str | None = None) -> dict:
     """FinOps Foundation (FinOps for AI) and Microsoft (Foundry, Well-Architected) practices for a topic:
     model_selection, allocation, unit_economics, budgeting, anomalies, capacity, token_efficiency,

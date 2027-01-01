@@ -1,5 +1,6 @@
 """Step 3: load raw files into the curated DuckDB store, allocate cost, reconcile tokens vs billing."""
 
+import csv
 import os
 from pathlib import Path
 
@@ -67,6 +68,47 @@ ADVICE_TABLES = [
         "scope_type VARCHAR, scope VARCHAR, month VARCHAR, amount DOUBLE, alert_pcts VARCHAR",
     ),
 ]
+
+
+# FOCUS 1.5 AI model billing and requester attribution (see finops/sources/finops_hub.py).
+FOCUS_AI = {
+    "ConsumedQuantity": ("consumed_quantity", "DOUBLE"),
+    "ConsumedUnit": ("consumed_unit", "VARCHAR"),
+    "ModelDeveloper": ("model_developer", "VARCHAR"),
+    "ModelFamily": ("model_family", "VARCHAR"),
+    "ModelId": ("model_id", "VARCHAR"),
+    "ModelVersion": ("model_version", "VARCHAR"),
+    "TokenDirection": ("token_direction", "VARCHAR"),
+    "TokenCacheAction": ("token_cache_action", "VARCHAR"),
+    "PrincipalId": ("principal_id", "VARCHAR"),
+    "AllocatedServiceName": ("allocated_service", "VARCHAR"),
+}
+
+
+def _focus_ai(con, billing: str) -> None:
+    """fact_focus_ai: AI rows with FOCUS 1.5 model and token columns. Empty when the file has none of them."""
+    with open(billing, newline="", encoding="utf-8") as fh:
+        header = set(next(csv.reader(fh), []))
+    # Only known column names reach the SQL text; a missing one becomes a typed NULL.
+    cols = ", ".join(
+        f'CAST("{src}" AS {typ}) AS {dst}' if src in header else f"CAST(NULL AS {typ}) AS {dst}"
+        for src, (dst, typ) in FOCUS_AI.items()
+    )
+    con.execute(
+        f"""
+        CREATE OR REPLACE TABLE fact_focus_ai AS
+        WITH raw AS (
+            SELECT CAST(ChargePeriodStart AS DATE) AS charge_date, ResourceId AS resource_id,
+                   EffectiveCost AS effective_cost, BillingCurrency AS currency,
+                   json_extract_string(Tags, '$.app') AS tag_app, {cols}
+            FROM read_csv_auto(?, all_varchar = true)
+        )
+        SELECT r.* EXCLUDE (tag_app, effective_cost), CAST(r.effective_cost AS DOUBLE) AS effective_cost,
+               COALESCE(a.application, 'Unallocated') AS application
+        FROM raw r LEFT JOIN dim_allocation a ON r.tag_app = a.tag_app
+        WHERE r.model_id IS NOT NULL AND r.model_id <> ''""",  # noqa: S608  # nosec B608
+        [billing],
+    )
 
 
 def build(db_path: Path | None = None) -> None:
@@ -139,6 +181,7 @@ def build(db_path: Path | None = None) -> None:
         FROM all_costs WHERE service_category = ? OR application IS NOT NULL""",
         [AI_CATEGORY],
     )
+    _focus_ai(con, f["focus_billing.csv"])
     con.execute(
         """
         CREATE OR REPLACE TABLE scope_summary AS

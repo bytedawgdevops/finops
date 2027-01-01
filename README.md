@@ -268,3 +268,23 @@ or CI, not only in the prompt, and `tests/test_restrictions.py` checks it.
 A failed create is recorded as failed. A create still running after 10 minutes is recorded as unknown and
 never retried, so a person checks it in Azure. The executor's identity needs Cognitive Services Contributor on
 the resource; it signs in with Microsoft Entra ID. Replace the placeholder resource IDs in `goals.toml` first.
+
+### FOCUS 1.5: AI model billing and requester attribution
+
+FOCUS 1.5 (ratified 3 December 2026) describes AI charges in `SkuPriceDetails` (`ModelDeveloper`,
+`ModelFamily`, `ModelId`, `ModelVersion`, `TokenDirection`, `TokenCacheAction`, with token counts in
+`ConsumedQuantity`) and attributes cost to requesters (`PrincipalId`, `CredentialId`, `RequesterDetails`,
+`AllocatedServiceName`).
+
+- `python -m finops.sources.finops_hub` reads those columns when the hub has them and leaves them empty when it
+  doesn't, then prints how many rows carry them. `--function` (or `FINOPS_HUB_FUNCTION`) picks the Hub function:
+  `Costs_v1_2` by default, `Costs_v1_5` once your hub provides it. Only `Costs` function names are accepted.
+- `RequesterDetails` is never exported: it can hold display names and email addresses. `PrincipalId` and
+  `CredentialId` are opaque identifiers; the specification forbids key or token values in them.
+- The pipeline builds `fact_focus_ai`, and the `focus_ai_breakdown` tool reports cost and tokens by model: input
+  and output tokens, prompt-cache reads and writes, the cache hit rate (reads over all input tokens, since FOCUS
+  counts a cached token once) and the top principals by cost.
+
+As of January 2027, Microsoft Cost Management exports FOCUS 1.2-preview, which has no `SkuPriceDetails`, and
+FinOps hubs use schema `v1_2`. Until that changes, `focus_ai_breakdown` returns `partial` for Azure data and the
+agent uses `get_spend` and `get_usage` instead.
