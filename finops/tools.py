@@ -2067,6 +2067,69 @@ def agent_loop_cost(
     return out
 
 
+def focus_ai_breakdown(start: str, end: str, application: str | None = None, db: Path | None = None) -> dict:
+    """AI cost and tokens by model from FOCUS 1.5 billing columns: input and output tokens, prompt-cache reads
+    and writes, cache hit rate, and cost by principal (opaque ID). partial when the data has no FOCUS 1.5
+    AI columns (Azure exports FOCUS 1.2-preview as of January 2027)."""
+    con = _con(db)
+    try:
+        con.execute("SELECT 1 FROM fact_focus_ai LIMIT 0")
+    except duckdb.Error:
+        con.close()
+        return _error("no fact_focus_ai table: rebuild the store (python -m finops.pipeline)")
+    where, args = "charge_date BETWEEN ? AND ?", [start, end]
+    if application:
+        where, args = where + " AND application = ?", [*args, application]
+    tok = "CASE WHEN lower(consumed_unit) LIKE '%token%' THEN consumed_quantity ELSE 0 END"
+    # `where` is built only from the fixed fragments above; values are bound parameters.
+    rows = con.execute(
+        f"""SELECT model_id, any_value(model_family), any_value(model_developer), any_value(model_version),
+                   SUM(effective_cost), any_value(currency),
+                   SUM(CASE WHEN token_direction = 'Input' THEN {tok} ELSE 0 END),
+                   SUM(CASE WHEN token_direction = 'Output' THEN {tok} ELSE 0 END),
+                   SUM(CASE WHEN token_cache_action = 'Read' THEN {tok} ELSE 0 END),
+                   SUM(CASE WHEN token_cache_action = 'Write' THEN {tok} ELSE 0 END)
+            FROM fact_focus_ai WHERE {where} GROUP BY 1 ORDER BY 5 DESC""",  # noqa: S608  # nosec B608
+        args,
+    ).fetchall()
+    principals = con.execute(
+        f"""SELECT principal_id, SUM(effective_cost) FROM fact_focus_ai
+            WHERE {where} AND principal_id IS NOT NULL AND principal_id <> ''
+            GROUP BY 1 ORDER BY 2 DESC LIMIT 10""",  # noqa: S608  # nosec B608
+        args,
+    ).fetchall()
+    models = []
+    for m, fam, dev, ver, cost, cur, tin, tout, tread, twrite in rows:
+        models.append(
+            {
+                "model_id": m,
+                "model_family": fam,
+                "model_developer": dev,
+                "model_version": ver,
+                "effective_cost": round(cost or 0, 2),
+                "currency": cur,
+                "input_tokens": int(tin),
+                "output_tokens": int(tout),
+                "cache_read_tokens": int(tread),
+                "cache_write_tokens": int(twrite),
+                # FOCUS counts a cached token once, on its Read or Write row, so reads / all input is the hit rate.
+                "cache_hit_rate": round(tread / tin, 4) if tin else None,
+            }
+        )
+    data = {
+        "models": models,
+        "top_principals": [{"principal_id": p, "effective_cost": round(c, 2)} for p, c in principals],
+        "source": "FOCUS 1.5 SkuPriceDetails, ConsumedQuantity and PrincipalId",
+    }
+    if not models:
+        return _envelope(
+            con, start, end, data, status="partial",
+            note="no FOCUS 1.5 AI columns in the billing data for this period: Azure Cost Management exports "
+            "FOCUS 1.2-preview, which has no SkuPriceDetails; use get_spend and get_usage instead",
+        )  # fmt: skip
+    return _envelope(con, start, end, data)
+
+
 TOOLS = [
     get_spend,
     get_usage,
@@ -2086,4 +2149,5 @@ TOOLS = [
     traffic_profile,
     voice_call_cost,
     framework_guidance,
+    focus_ai_breakdown,
 ]

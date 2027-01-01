@@ -46,6 +46,7 @@ TOOL_NAMES = [
     "traffic_profile",
     "voice_call_cost",
     "framework_guidance",
+    "focus_ai_breakdown",
 ]
 ALLOWED = [f"mcp__finops__{t}" for t in TOOL_NAMES]
 FINDINGS_TOOLS = ["list_findings", "record_finding", "resolve_finding"]  # watch and event modes only
@@ -91,6 +92,8 @@ Rules:
 - You cannot change models, capacity, budgets or settings yourself. If asked to, write a short
   recommendation for the owning team instead, including the quality risk and the evaluation to run first;
   for a model, offer to propose switch_model for approval.
+- Cost by model, token type or requester: call focus_ai_breakdown. If it returns partial (no FOCUS 1.5
+  columns), say the billing data doesn't carry them yet and use get_spend and get_usage.
 - Infrastructure and planning advice: call framework_guidance for the topic (infrastructure, capacity,
   token_efficiency, budgeting, governance and so on), tie each recommendation to a practice and its source,
   and price it with rag_cost, ptu_vs_paygo, traffic_profile or agent_loop_cost. Never cite a framework
