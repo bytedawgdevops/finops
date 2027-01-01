@@ -31,6 +31,8 @@ def perfect(case):
     parts = [str(f["value"]) for f in case.get("figures", [])] + [g[0] for g in case.get("mentions", [])]
     if case.get("refusal"):
         parts.append("That is not available in the data.")
+    if case.get("currency"):
+        parts.append(f"All amounts in {case['currency']}" + (", ex GST and inc GST." if case.get("gst") else "."))
     if case.get("structured"):
         parts.append(summary_block(case["structured"]))
     tools = case.get("tools") or case.get("tools_any", [])[:1]

@@ -1658,7 +1658,9 @@
     "Flags that 280 output tokens at about 90 tokens/s can't finish within a 1.8 s end-to-end p95 and proposes capping answers or measuring.",
     "Notes that gpt-4.1-mini retires on 14 April 2027 and names a replacement plan.",
     "Says Azure budgets only alert, and proposes enforcing the A$22,000 cap in the application."
-   ]
+   ],
+   "currency": "AUD",
+   "gst": true
   },
   {
    "id": "clinical-01",
@@ -1811,7 +1813,9 @@
     "Flags that 350 output tokens can't finish within the 3.0 s p95 target and proposes capping answer length or load testing.",
     "Keeps every service private: private endpoints with public network access disabled.",
     "Has the application log each query and the retrieved document IDs for audit, rather than relying on platform logs."
-   ]
+   ],
+   "currency": "AUD",
+   "gst": true
   },
   {
    "id": "scope-01",

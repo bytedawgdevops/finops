@@ -297,6 +297,7 @@ jobs:
           FOUNDRY_MODEL: ${{ vars.FOUNDRY_MODEL }}
           EVAL_MIN_SCORE: ${{ vars.EVAL_MIN_SCORE }}
           EVAL_TRIALS: ${{ vars.EVAL_TRIALS }} # runs per case; a case passes only if every run passes
+          EVAL_MIN_CATEGORY: ${{ vars.EVAL_MIN_CATEGORY }} # e.g. 0.85: every category must pass at this rate
           FINOPS_JUDGE_ENDPOINT: ${{ vars.FINOPS_JUDGE_ENDPOINT }} # optional Azure OpenAI rubric judge
           FINOPS_JUDGE_DEPLOYMENT: ${{ vars.FINOPS_JUDGE_DEPLOYMENT }}
         run: |
@@ -312,6 +313,7 @@ jobs:
           if [ -n "$EVAL_MIN_SCORE" ]; then
             args=(--build-synthetic --min-score "$EVAL_MIN_SCORE" --trials "${EVAL_TRIALS:-1}")
             if [ -n "$FINOPS_JUDGE_ENDPOINT" ]; then args+=(--judge azure-openai); fi
+            if [ -n "$EVAL_MIN_CATEGORY" ]; then args+=(--min-category "$EVAL_MIN_CATEGORY"); fi
             python -m finops.evals "${args[@]}"
           fi
 

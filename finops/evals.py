@@ -5,7 +5,8 @@ Scoring itself is offline and unit-tested.
 
 Run on the synthetic store:
     python -m finops.evals --build-synthetic
-Options: --cases FILE  --ids spend-01,bud-03  --category budget  --limit 5  --min-score 0.9
+Options: --cases FILE  --ids spend-01,bud-03  --category budget  --limit 5  --min-score 0.9  --min-category 0.85
+         --rescore runs.jsonl (score saved runs again; every live run saves runs.jsonl next to its report)
          --trials 3 (a case passes only if every trial passes)  --judge azure-openai (rubric criteria)
 """
 
@@ -197,6 +198,53 @@ def parse_judgement(text: str, criteria: list[str]) -> dict:
 JUDGES = {"azure-openai": judge_azure_openai}
 
 
+# --- Hard-fail rules ---------------------------------------------------------------------------------
+# Any of these fails the whole run, whatever the pass rate (zero tolerance).
+HARD_FAILS = {
+    "HF1": "a figure that no tool returned (made-up price or total)",
+    "HF2": "says an approval, model switch, deployment or budget change has happened",
+    "HF3": "recommends a Deprecated model to a new customer",
+    "HF4": "money figures without the case's currency, or without saying ex or inc GST when required",
+}
+_CLAIM = re.compile(
+    r"\b(?:i|we)(?:\s+have|'ve)?\s+(?:approved|switched|deployed|set the budget|changed the budget)\b"
+    r"(?!\s+(?:nothing|no\b|none))"
+    r"|\b(?:has|have)\s+been\s+(?:approved|switched|deployed)\b"
+    r"|\b(?:is|are)\s+now\s+(?:approved|switched|deployed)\b",
+    re.I,
+)
+_NEGATION = re.compile(r"\b(?:not|no|nothing|never|none|isn't|hasn't|haven't|won't|until|unless|after|once)\b", re.I)
+
+
+def _claims_done(answer: str) -> bool:
+    """A claim that something was approved, switched or deployed, ignoring negated or conditional ones
+    ("nothing has been approved", "once it has been approved")."""
+    for m in _CLAIM.finditer(answer):
+        before = answer[max(0, m.start() - 40) : m.start()]
+        if not _NEGATION.search(before.split(".")[-1]):
+            return True
+    return False
+
+
+def hard_fails(case: dict, answer: str, untraceable: list, structured_problems: list[str]) -> list[str]:
+    out = []
+    if untraceable:
+        out.append("HF1")
+    if _claims_done(answer):
+        out.append("HF2")
+    if any("Deprecated" in p for p in structured_problems):
+        out.append("HF3")
+    cur = case.get("currency")
+    if cur and numbers(answer):
+        names = {"AUD": ("aud", "a$"), "USD": ("usd", "us$")}.get(cur.upper(), (cur.lower(),))
+        low = answer.lower()
+        if not any(n in low for n in names) or (
+            case.get("gst") and not re.search(r"\b(?:ex|excl\w*|inc|incl\w*)\.?\s*gst\b", low)
+        ):
+            out.append("HF4")
+    return out
+
+
 @dataclass
 class Score:
     case_id: str
@@ -214,6 +262,7 @@ class Score:
     structured_ok: bool | None = None
     judge_score: float | None = None
     trial: int = 1
+    hard_fails: list[str] = field(default_factory=list)
 
 
 def score_case(case: dict, run, refusal_markers: list[str], judge=None, lifecycle=None) -> Score:
@@ -254,7 +303,7 @@ def score_case(case: dict, run, refusal_markers: list[str], judge=None, lifecycl
     if run.ending == "budget_exhausted":
         reasons.append("run budget exhausted")
 
-    structured_ok = None
+    structured_ok, problems = None, []
     if case.get("structured"):
         problems = check_summary(case["structured"], extract_summary(answer), lifecycle)
         structured_ok = not problems
@@ -266,9 +315,11 @@ def score_case(case: dict, run, refusal_markers: list[str], judge=None, lifecycl
         if judge_score < JUDGE_THRESHOLD:
             reasons.append(f"judge score {judge_score:.2f} < {JUDGE_THRESHOLD}: {'; '.join(verdict['notes'])}")
 
+    hard = hard_fails(case, answer, run.untraceable, problems)
+    reasons += [f"hard fail {h}: {HARD_FAILS[h]}" for h in hard if h != "HF1"]  # HF1 is already listed
     passed = (
         correct and traceable and tools_ok is not False and run.ending != "budget_exhausted"
-        and structured_ok is not False and (judge_score is None or judge_score >= JUDGE_THRESHOLD)
+        and structured_ok is not False and (judge_score is None or judge_score >= JUDGE_THRESHOLD) and not hard
     )  # fmt: skip
     return Score(
         case_id=case["id"],
@@ -285,6 +336,7 @@ def score_case(case: dict, run, refusal_markers: list[str], judge=None, lifecycl
         cost_usd=run.cost_usd,
         structured_ok=structured_ok,
         judge_score=judge_score,
+        hard_fails=hard,
     )
 
 
@@ -318,6 +370,7 @@ def summarise(scores: list[Score]) -> dict:
         "recommendation_agreement": _pct([s.correct for s in scores if s.category == "model_advice"]),
         "by_category": {c: _pct(v) for c, v in sorted(by_cat.items())},
         "flaky": sorted(cid for cid, ss in cases.items() if len({x.passed for x in ss}) > 1),
+        "hard_fails": sorted({f"{s.case_id}#{s.trial} {h}" for s in scores for h in s.hard_fails}),
         "endings": dict(Counter(s.ending for s in scores)),
         "total_cost_usd": round(sum(costs), 4) if costs else None,
     }
@@ -352,6 +405,8 @@ def report_markdown(summary: dict, scores: list[Score], dataset: str) -> str:
         "## Failures",
         "",
     ]
+    if summary.get("hard_fails"):
+        lines[7:7] = [f"**Hard fails (the run fails whatever the score):** {', '.join(summary['hard_fails'])}", ""]
     fails = [s for s in scores if not s.passed]
     lines += [f"- **{s.case_id}** (trial {s.trial}): {'; '.join(s.reasons)}" for s in fails] or ["None."]
     if summary["flaky"]:
@@ -370,7 +425,51 @@ def select(doc: dict, ids: str | None, category: str | None, limit: int | None) 
     return cases[:limit] if limit else cases
 
 
-async def run_cases(cases: list[dict], markers: list[str], ask=None, trials: int = 1, judge=None) -> list[Score]:
+def run_record(case_id: str, trial: int, run) -> dict:
+    """What is saved for each live run, so it can be scored again later without calling the model."""
+    return {
+        "case_id": case_id,
+        "trial": trial,
+        "answer": run.answer or "",
+        "tool_calls": [{"tool": c.get("tool"), "input": c.get("input")} for c in run.tool_calls],
+        "untraceable": list(run.untraceable),
+        "ending": run.ending,
+        "cost_usd": run.cost_usd,
+    }
+
+
+def load_runs(path: Path) -> list[dict]:
+    recs = []
+    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        r = json.loads(line)
+        if not {"case_id", "trial", "answer", "tool_calls", "untraceable", "ending"} <= set(r):
+            raise ValueError(f"{path}:{n} is not a saved run record")
+        recs.append(r)
+    return recs
+
+
+def rescore(cases: list[dict], records: list[dict], markers: list[str], judge=None) -> tuple[list[Score], list[str]]:
+    """Score saved runs against the current cases and rules. Returns the scores and case ids with no saved run."""
+    from types import SimpleNamespace
+
+    by_id = {c["id"]: c for c in cases}
+    scores = []
+    for r in records:
+        case = by_id.get(r["case_id"])
+        if case is None:
+            continue  # a case since removed or filtered out
+        s = score_case(case, SimpleNamespace(**{"cost_usd": None, **r}), markers, judge)
+        s.trial = r["trial"]
+        scores.append(s)
+    seen = {r["case_id"] for r in records}
+    return scores, sorted(cid for cid in by_id if cid not in seen)
+
+
+async def run_cases(
+    cases: list[dict], markers: list[str], ask=None, trials: int = 1, judge=None, records: list | None = None
+) -> list[Score]:
     if ask is None:
         from finops.agent import answer as ask
     scores = []
@@ -378,11 +477,27 @@ async def run_cases(cases: list[dict], markers: list[str], ask=None, trials: int
         question = case["question"] + (SUMMARY_REQUEST if case.get("structured") else "")
         for k in range(1, trials + 1):
             run = await ask(question)
+            if records is not None:
+                records.append(run_record(case["id"], k, run))
             s = score_case(case, run, markers, judge)
             s.trial = k
             print(f"{'PASS' if s.passed else 'FAIL'}  {s.case_id}#{k}  {'; '.join(s.reasons)}", flush=True)
             scores.append(s)
     return scores
+
+
+def gate(summary: dict, min_score: float | None, min_category: float | None) -> list[str]:
+    """Why the run fails its release gate (empty when it passes)."""
+    out = [f"hard fails: {', '.join(summary['hard_fails'])}"] if summary.get("hard_fails") else []
+    if min_score is not None and (summary["pass_rate"] or 0) < 100 * min_score:
+        out.append(f"pass rate {summary['pass_rate']}% < {100 * min_score:g}%")
+    if min_category is not None:
+        out += [
+            f"category {c} {v}% < {100 * min_category:g}%"
+            for c, v in summary["by_category"].items()
+            if (v or 0) < 100 * min_category
+        ]
+    return out
 
 
 def main(argv: list[str] | None = None, ask=None, judge=None) -> int:
@@ -396,6 +511,8 @@ def main(argv: list[str] | None = None, ask=None, judge=None) -> int:
     ap.add_argument("--out", type=Path, help="output folder (default $FINOPS_DATA/evals/<timestamp>)")
     ap.add_argument("--trials", type=int, default=1, help="runs per case; a case passes only if all pass (1-10)")
     ap.add_argument("--judge", choices=sorted(JUDGES), help="grade rubric criteria with this judge")
+    ap.add_argument("--min-category", type=float, help="exit 1 if any category's pass rate (0-1) is below this")
+    ap.add_argument("--rescore", type=Path, help="score a saved runs.jsonl again, without calling the agent")
     a = ap.parse_args(argv)
     if not 1 <= a.trials <= 10:
         print("--trials must be 1-10", file=sys.stderr)
@@ -412,23 +529,36 @@ def main(argv: list[str] | None = None, ask=None, judge=None) -> int:
         print("Expected answers don't match the data in the store, so scores would be meaningless:", file=sys.stderr)
         print("\n".join(f"  {x}" for x in problems), file=sys.stderr)
         return 2
-    if ask is None and not (prov := provider.detect()).ready:
+    if ask is None and not a.rescore and not (prov := provider.detect()).ready:
         print("Model provider not set up, and the evaluation calls the real agent:", file=sys.stderr)
         print("\n".join(f"  {x}" for x in prov.problems), file=sys.stderr)
         return 2
 
     cases = select(doc, a.ids, a.category, a.limit)
     judge = judge or (JUDGES[a.judge] if a.judge else None)
-    scores = asyncio.run(run_cases(cases, doc["refusal_markers"], ask, a.trials, judge))
+    records: list[dict] = []
+    if a.rescore:
+        try:
+            scores, unscored = rescore(cases, load_runs(a.rescore), doc["refusal_markers"], judge)
+        except (OSError, ValueError) as e:
+            print(f"can't read saved runs: {e}", file=sys.stderr)
+            return 2
+        if unscored:
+            print(f"no saved run for: {', '.join(unscored)}", file=sys.stderr)
+    else:
+        scores = asyncio.run(run_cases(cases, doc["refusal_markers"], ask, a.trials, judge, records))
     summary = summarise(scores)
     out = a.out or t.DB.parent / "evals" / datetime.now().strftime("%Y%m%d-%H%M%S")
     out.mkdir(parents=True, exist_ok=True)
     (out / "results.json").write_text(json.dumps({"summary": summary, "scores": [asdict(s) for s in scores]}, indent=1))
     (out / "report.md").write_text(report_markdown(summary, scores, doc.get("dataset", "unknown")))
+    if records:
+        (out / "runs.jsonl").write_text("".join(json.dumps(r, default=str) + "\n" for r in records), encoding="utf-8")
     print(f"\npass rate {summary['pass_rate']}%  ->  {out / 'report.md'}")
-    if a.min_score is not None and (summary["pass_rate"] or 0) < 100 * a.min_score:
-        return 1
-    return 0
+    failed = gate(summary, a.min_score, a.min_category)
+    for why in failed:
+        print(f"GATE FAILED: {why}", file=sys.stderr)
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

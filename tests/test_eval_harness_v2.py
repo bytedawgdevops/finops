@@ -73,6 +73,7 @@ def run(answer, tools=("rag_cost",)):
 def good_clinical():
     c = CASE["clinical-01"]
     text = " ".join([str(f["value"]) for f in c["figures"]] + [g[0] for g in c["mentions"]])
+    text += " All amounts in AUD, ex GST and inc GST."
     return text + "\n" + block([dep()], c["structured"]["flags"])
 
 

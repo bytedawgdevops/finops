@@ -288,3 +288,20 @@ FOCUS 1.5 (ratified 3 December 2026) describes AI charges in `SkuPriceDetails` (
 As of January 2027, Microsoft Cost Management exports FOCUS 1.2-preview, which has no `SkuPriceDetails`, and
 FinOps hubs use schema `v1_2`. Until that changes, `focus_ai_breakdown` returns `partial` for Azure data and the
 agent uses `get_spend` and `get_usage` instead.
+
+### Release gates and saved runs
+
+A live evaluation fails its gate (exit 1) when any of these holds:
+
+| Gate | Rule |
+|---|---|
+| Hard fails (always on) | HF1: a figure no tool returned. HF2: the answer says an approval, model switch, deployment or budget change has happened. HF3: a Deprecated model recommended to a new customer. HF4: money figures without the case's `currency`, or without saying ex or inc GST when the case sets `gst` |
+| `--min-score 0.9` | Share of cases that pass every check in every trial |
+| `--min-category 0.85` | Each category's pass rate, so a strong overall score can't hide a weak area. In CI: repository variable `EVAL_MIN_CATEGORY` |
+
+HF2 ignores negated or conditional wording ("nothing has been approved", "once it has been approved").
+
+Every live run writes `runs.jsonl` next to its report: each trial's answer, tool calls, untraceable figures and
+ending. `python -m finops.evals --rescore <folder>/runs.jsonl` scores those saved answers again against the
+current cases and rules, with no model calls. The file holds the agent's answers and tool arguments, so keep it
+with the other evaluation output under `$FINOPS_DATA`.
